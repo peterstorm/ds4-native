@@ -1,0 +1,12 @@
+Expert cache: 8400 Slots warm in 18.9 s, RAM tier 3000 records
+Backbone: 40 layers, the head and the embedding loaded in 11.4 s
+DSpark: 3 stages and 384 Experts loaded in 6.5 s
+long-code: 58 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.00 s) in 0.94 s (61.4 tok/s)
+long-code DSpark: 160 drafted Rounds, 4.17 tokens each; 100 plain steps; verified rows: 1:2 2:7 3:15 4:38 5:66 6:32; committed rows: 1:12 2:10 3:22 4:35 5:57 6:24; head / target acceptance by position: 0.97/0.99 0.93/0.99 0.91/0.86 0.91/0.83 0.76/0.87; median draft 2.15 ms, median Round 25.41 ms
+long-code continuation: 768 steps in 8.50 s (90.2 tok/s, median Round 25.41 ms); Expert Hits 96.6 % over the prompt and continuation (2538 RAM tier, 2364 store reads, 3889 copied down; 5117 ms waited on Loads)
+long-code: 58 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.00 s) in 1.15 s (50.4 tok/s)
+long-code DSpark: 157 drafted Rounds, 4.86 tokens each; 4 plain steps; verified rows: 1:0 2:0 3:1 4:1 5:12 6:143; committed rows: 1:10 2:12 3:8 4:11 5:35 6:81; head / target acceptance by position: 0.97/0.98 0.93/0.97 0.92/0.93 0.89/0.93 0.58/0.79; median draft 2.14 ms, median Round 20.42 ms
+long-code continuation: 768 steps in 4.23 s (181.3 tok/s, median Round 20.42 ms); Expert Hits 98.0 % over the prompt and continuation (1967 RAM tier, 784 store reads, 1423 copied down; 1890 ms waited on Loads)
+long-history: 41 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.00 s) in 1.26 s (32.7 tok/s)
+long-history DSpark: 174 drafted Rounds, 1.99 tokens each; 420 plain steps; verified rows: 1:20 2:60 3:64 4:16 5:4 6:10; committed rows: 1:61 2:64 3:39 4:9 5:1 6:0; head / target acceptance by position: 0.79/0.83 0.65/0.79 0.46/0.45 0.28/0.29 0.00/0.00; median draft 2.14 ms, median Round 13.05 ms
+long-history continuation: 768 steps in 11.96 s (64.1 tok/s, median Round 13.05 ms); Expert Hits 96.5 % over the prompt and continuation (3420 RAM tier, 3081 store reads, 5182 copied down; 6568 ms waited on Loads)
