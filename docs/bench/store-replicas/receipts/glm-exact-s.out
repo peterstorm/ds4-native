@@ -1,0 +1,7 @@
+open: 77.1 s, 95 Slots per Sparse layer (37% of the Experts; equal, 95 .. 95), RAM tier 38 per layer, 1 store replica(s), capacity 65536, λ 0, eviction counter:55, deferral none
+vram GPU 0: card 101.97 GB (planned 101.74), claims 27.14 GB (Exchange 0.002, Backbone 19.042, Cache 3.297, LayerScratch 0.496, Round 0.077, Sweep 4.228), Slots 71.44 GB, reserve 2.42 GB, free after open 2.54 GB
+vram GPU 1: card 101.97 GB (planned 101.74), claims 25.20 GB (Exchange 0.002, Backbone 17.139, Cache 3.297, LayerScratch 0.496, Round 0.042, Sweep 4.228), Slots 71.44 GB, reserve 2.42 GB, free after open 4.51 GB
+prompt (sweep, wave 512, cohort 16384): 700 tokens in 37.05 s (18.9 tok/s); 18764 store reads (142 read ahead, not routed), 0 from RAM, miss wait 34.35 s
+logits hash: 2c52ab0203d69c85 over 700 prompt tokens
+generate: 64 tokens in 15.94 s (4.01 tok/s); misses 23.7% (142.5 per token: 55.9 from RAM, 86.6 store reads; 0.0 deferred), miss wait 12.25 s
+generated: 7 73712 1592 1376 8 341 220 733 2622 101175 528 274 284 1099 5303 16420 101175 528 2235 792 27471 11877 792 2558 220 733 2622 101175 528 435 284 7077 4857 317 220 18932 4950 18655 2601 317 220 5456 11877 792 60 1421 220 16 280 220 1537 15938 11877 792 60 284 3443 20623 8587 220 18932 4950 4208 70344

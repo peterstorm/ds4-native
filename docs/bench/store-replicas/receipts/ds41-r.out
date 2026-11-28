@@ -1,0 +1,15 @@
+Expert cache: 8400 Slots warm in 11.8 s, RAM tier 3000 records
+Backbone: 40 layers, the head and the embedding loaded in 9.5 s
+DSpark: 3 stages and 384 Experts loaded in 6.6 s
+long-code: 58 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.00 s) in 0.72 s (80.2 tok/s)
+long-code DSpark: 167 drafted Rounds, 4.57 tokens each; 4 plain steps; verified rows: 1:0 2:1 3:7 4:28 5:33 6:98; committed rows: 1:14 2:7 3:16 4:26 5:41 6:63; head / target acceptance by position: 0.97/0.98 0.93/0.97 0.91/0.93 0.89/0.92 0.59/0.80; median draft 2.14 ms, median Round 33.73 ms
+long-code continuation: 768 steps in 7.25 s (105.8 tok/s, median Round 33.73 ms); Expert Hits 96.4 % over the prompt and continuation (2562 RAM tier, 2394 store reads, 3943 copied down; 4288 ms waited on Loads)
+long-code store reads by replica (1 MiB each): 22515 20577
+long-code: 58 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.00 s) in 0.90 s (64.3 tok/s)
+long-code DSpark: 157 drafted Rounds, 4.86 tokens each; 4 plain steps; verified rows: 1:0 2:0 3:1 4:0 5:13 6:143; committed rows: 1:11 2:11 3:8 4:10 5:36 6:81; head / target acceptance by position: 0.97/0.98 0.93/0.97 0.91/0.93 0.89/0.93 0.58/0.79; median draft 2.14 ms, median Round 20.50 ms
+long-code continuation: 768 steps in 4.24 s (180.9 tok/s, median Round 20.50 ms); Expert Hits 98.0 % over the prompt and continuation (2006 RAM tier, 763 store reads, 1421 copied down; 1682 ms waited on Loads)
+long-code store reads by replica (1 MiB each): 8044 5690
+long-history: 41 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.00 s) in 0.96 s (42.8 tok/s)
+long-history DSpark: 211 drafted Rounds, 2.01 tokens each; 342 plain steps; verified rows: 1:15 2:92 3:73 4:16 5:2 6:13; committed rows: 1:68 2:88 3:41 4:12 5:2 6:0; head / target acceptance by position: 0.79/0.74 0.72/0.85 0.50/0.57 0.33/0.31 0.25/0.24; median draft 2.14 ms, median Round 13.66 ms
+long-history continuation: 768 steps in 11.11 s (69.0 tok/s, median Round 13.66 ms); Expert Hits 96.4 % over the prompt and continuation (3485 RAM tier, 3086 store reads, 5256 copied down; 5715 ms waited on Loads)
+long-history store reads by replica (1 MiB each): 29162 26386

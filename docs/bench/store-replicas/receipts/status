@@ -1,0 +1,43 @@
+2026-11-28T21:38:02+01:00 tools built
+2026-11-28T21:38:02+01:00 core and io tests
+2026-11-28T21:38:13+01:00 tests exit 0
+2026-11-28T21:38:13+01:00 stopping glm53-flash-hyperflare-tp2-v16
+2026-11-28T21:38:16+01:00 start ds41-s1
+2026-11-28T21:39:31+01:00 end ds41-s1 exit 0
+2026-11-28T21:39:31+01:00 start ds41-r
+2026-11-28T21:40:34+01:00 end ds41-r exit 0
+2026-11-28T21:40:34+01:00 start ds41-r2
+2026-11-28T21:41:36+01:00 end ds41-r2 exit 0
+2026-11-28T21:41:36+01:00 start ds41-s2
+2026-11-28T21:42:49+01:00 end ds41-s2 exit 0
+2026-11-28T21:42:49+01:00 start glm-exact-s
+2026-11-28T21:45:02+01:00 end glm-exact-s exit 0
+2026-11-28T21:45:02+01:00 start glm-exact-r
+2026-11-28T21:47:01+01:00 end glm-exact-r exit 0
+2026-11-28T21:47:01+01:00 start glm-c0-s1
+2026-11-28T21:49:33+01:00 end glm-c0-s1 exit 0
+2026-11-28T21:49:33+01:00 start glm-c0-r1
+2026-11-28T21:51:47+01:00 end glm-c0-r1 exit 0
+2026-11-28T21:51:47+01:00 start glm-c0-r2
+2026-11-28T21:54:01+01:00 end glm-c0-r2 exit 0
+2026-11-28T21:54:02+01:00 start glm-c0-s2
+2026-11-28T21:56:33+01:00 end glm-c0-s2 exit 0
+2026-11-28T21:56:33+01:00 start glm-c1-s1
+2026-11-28T21:59:06+01:00 end glm-c1-s1 exit 0
+2026-11-28T21:59:06+01:00 start glm-c1-r1
+2026-11-28T22:01:22+01:00 end glm-c1-r1 exit 0
+2026-11-28T22:01:22+01:00 start glm-c1-r2
+2026-11-28T22:03:37+01:00 end glm-c1-r2 exit 0
+2026-11-28T22:03:37+01:00 start glm-c1-s2
+2026-11-28T22:06:10+01:00 end glm-c1-s2 exit 0
+2026-11-28T22:06:10+01:00 start glm-long-s
+2026-11-28T22:10:00+01:00 end glm-long-s exit 0
+2026-11-28T22:10:00+01:00 start glm-long-r
+2026-11-28T22:13:33+01:00 end glm-long-r exit 0
+2026-11-28T22:13:33+01:00 runs done
+2026-11-28T22:13:33+01:00 starting glm53-flash-hyperflare-tp2-v16 again
+2026-11-28T22:13:33+01:00 window over
+2026-11-28T22:14:51+01:00 serve-check: stopping glm53-flash-hyperflare-tp2-v16
+2026-11-28T22:14:54+01:00 start serve-check-r
+2026-11-28T22:19:03+01:00 end serve-check-r exit 0
+2026-11-28T22:19:03+01:00 serve-check: starting glm53-flash-hyperflare-tp2-v16 again

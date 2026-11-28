@@ -378,17 +378,28 @@ batch at the first short read or refused submit, sends nothing after it and drop
 it, and its property tests drive it through random completion orders. `io::ReplicaReader` is the
 io_uring shell around it, and its error names the replica (in `--store` order) whose read failed.
 
-The second drive goes in M.2_3 or M.2_4 (chipset, PCIe 4.0 x4, ~7 GB/s), never M.2_2: that slot
-takes lanes from GPU 2 (docs/bench/glm53-decode/2026-11-21-prefill-analysis.md, C). Expected, not
-yet measured: ~18 GB/s together, so ≈ 1.6× on read-bound prompts and a few per cent on decode,
-whose store reads are a small part of a step.
+The second drive is in M.2_4 since 2026-11-28 (chipset, PCIe 4.0 x4; never M.2_2, which takes lanes
+from GPU 2: docs/bench/glm53-decode/2026-11-21-prefill-analysis.md, C), XFS at `/models/nvme2`: 6.99
+GB/s for 1 MiB `O_DIRECT` reads. Measured on two real drives
+(`docs/bench/store-replicas/2026-11-28-report.md`), against the estimate of ≈ 1.6× on read-bound
+prompts and a few per cent on decode:
 
-Replicas change where bytes come from, never which bytes, so outputs must not change. The gates
-are `ds4n-layer-check --slots N --store S,S` (two replicas of one file: the Misses read through
-both and must give the bits one gives) and `ds4n-serve-check --store A,B`. Pending as of
-2026-11-24: neither has run, the GPUs serving `ds41-1017-native`; record their outcome and date here
-when they do. The io tests (`ds4n_io_tests`) read real files through io_uring, so
-`scripts/dev.sh test` lifts Docker's seccomp profile as `run` does.
+- **DS4.1** (`ds4n-model-run`, DSpark, 8,400 Slots): decode +15 % on a cold prompt (90.2 → 105.8
+  tok/s), +6.5 % on another, ±0 once the Experts are cached. Reads split ~52 / 48: a decode step's
+  Misses are few, so the depth bound has little to reorder.
+- **GLM-5.3** (`ds4n-glm53-decode`, the served shape at 202,752): a cold 700-token prompt 1.44×
+  faster (36.3 → 25.3 s), decode +22 % (7.34 → 8.95 tok/s); a 39,200-token prompt 1.13× (its miss
+  wait 30.8 → 9.4 s: compute is its floor now) and decode after it +21 %.
+
+Replicas change where bytes come from, never which bytes, so outputs must not change. On 2026-11-28
+(3583e5a, both drives): DS4.1's logits and logprobs are byte-identical over one store, two, two and
+one; GLM-5.3's logits hash and generated ids are identical at λ 0 and in the served shape at λ 0.03
+(residency does not depend on read timing). `ds4n-serve-check --store A,B` passed, 45 of 45, its
+greedy reply equal to the one-store dump. `ds4n-layer-check --slots N --store S,S` was not run: the
+whole-model comparisons cover what it compares, short of its CPU oracle, which checks the engine,
+not the replicas. The io tests
+(`ds4n_io_tests`) read real files through io_uring, so `scripts/dev.sh test` lifts Docker's
+seccomp profile as `run` does; they passed on the host with both drives.
 
 ## Limits
 
