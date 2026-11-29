@@ -429,17 +429,22 @@ its copy as real files: every row and `read_tokens` the same bytes from both, ea
 With `DS4N_TEST_PARTITION` (and `DS4N_TEST_SMALL_PARTITION`) set to loop devices, a copy is written
 to a real block device, sized from it and checked (passed 2026-11-25).
 
-Where it goes: the second NVMe (M.2_3 or M.2_4, as for Store replicas), a partition beside a
-replica's. The dotfiles profile takes it as `ENGRAM=/dev/disk/by-partlabel/...`. Expected, not yet
-measured: the random-token 60K prompt waits 2.7-3.6 s of its 19.7-21.6 s on rows today; off the
-Expert drive that should fall well under 1 s and the Experts get their drive back -- ~15-25 % on
-fresh prompts, nothing on decode or on prompts the ARC already holds.
+Where it goes: the second NVMe (M.2_3 or M.2_4, as for Store replicas). That drive went in on
+2026-11-28 as one XFS partition holding the DS4.1 Store replica, so the copy is a file beside it
+(`/models/nvme2/ds41/engram.ds4n`; the dotfiles profile takes it as `ENGRAM=`). O_DIRECT skips
+the page cache for a file there as for a partition. Expected, not yet measured: the random-token
+60K prompt waits 2.7-3.6 s of its 19.7-21.6 s on rows today (one drive, ZFS). Off ZFS that should
+fall well under 1 s, and the first drive's Expert reads lose their competition -- ~15-25 % on fresh
+prompts, nothing on decode or on prompts the ARC already holds. Less is possible: the second drive
+now also serves about half the Expert reads (Store replicas), so the rows still share a drive with
+an Expert stream, a slower one (Gen4 x4 behind the chipset, against the first drive's Gen5 x4).
 
 The copy changes where the bytes come from, never which, so outputs must not change. The gates are
 `ds4n-layer-check --gguf-meta G --engram-shards G --engram COPY` (both GPUs and the oracle take the
 copy's rows), `ds4n-serve-check --engram COPY --expect` against a dump made from the GGUF's rows,
-and the fresh 60K prompt timed on the new partition. Pending as of 2026-11-25: none has run (no GPU
-build, no second drive yet); record their outcome and date here when they do.
+and the fresh 60K prompt timed on the second drive (`docs/bench/engram-copy/2026-11-29-engram.sh`
+runs all three, with the replicas on as served). Pending as of 2026-11-29: none has run yet (the
+second drive is in, the window is not); record their outcome and date here when they do.
 
 ## Limits
 
