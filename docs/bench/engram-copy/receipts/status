@@ -1,0 +1,42 @@
+2026-11-29T20:21:28+01:00 building 0023a8fa2a29274e0f04468a2e1164666da6b8ad
+2026-11-29T20:21:48+01:00 built
+2026-11-29T20:22:00+01:00 host tests pass
+2026-11-29T20:22:06+01:00 stopping ds41-1017-native (idle)
+2026-11-29T20:22:11+01:00 writing /models/nvme2/ds41/engram.ds4n
+2026-11-29T20:27:26+01:00 wrote /models/nvme2/ds41/engram.ds4n in 315 s
+2026-11-29T20:27:26+01:00 copy checks: 202758041600 B
+2026-11-29T20:27:26+01:00 start layer-check
+2026-11-29T20:30:38+01:00 end layer-check exit 0
+2026-11-29T20:30:38+01:00 start serve-check
+2026-11-29T20:34:41+01:00 end serve-check exit 0
+2026-11-29T20:34:41+01:00 start r60k-g1
+2026-11-29T20:35:34+01:00 end r60k-g1 exit 0
+2026-11-29T20:35:34+01:00 start r60k-e1
+2026-11-29T20:36:20+01:00 end r60k-e1 exit 0
+2026-11-29T20:36:20+01:00 start r60k-e2
+2026-11-29T20:37:05+01:00 end r60k-e2 exit 0
+2026-11-29T20:37:05+01:00 start r60k-g2
+2026-11-29T20:37:58+01:00 end r60k-g2 exit 0
+2026-11-29T20:37:58+01:00 same r60k-e1/r60k.logits.json
+2026-11-29T20:37:58+01:00 same r60k-e1/r60k.logprobs.json
+2026-11-29T20:37:58+01:00 same r60k-e2/r60k.logits.json
+2026-11-29T20:37:58+01:00 same r60k-e2/r60k.logprobs.json
+2026-11-29T20:37:58+01:00 same r60k-g2/r60k.logits.json
+2026-11-29T20:37:58+01:00 same r60k-g2/r60k.logprobs.json
+2026-11-29T20:37:58+01:00 start p60k-g1
+2026-11-29T20:38:42+01:00 end p60k-g1 exit 0
+2026-11-29T20:38:42+01:00 start p60k-e1
+2026-11-29T20:39:25+01:00 end p60k-e1 exit 0
+2026-11-29T20:39:25+01:00 start p60k-e2
+2026-11-29T20:40:08+01:00 end p60k-e2 exit 0
+2026-11-29T20:40:08+01:00 start p60k-g2
+2026-11-29T20:40:51+01:00 end p60k-g2 exit 0
+2026-11-29T20:40:51+01:00 same p60k-e1/p60k.logits.json
+2026-11-29T20:40:51+01:00 same p60k-e1/p60k.logprobs.json
+2026-11-29T20:40:51+01:00 same p60k-e2/p60k.logits.json
+2026-11-29T20:40:51+01:00 same p60k-e2/p60k.logprobs.json
+2026-11-29T20:40:51+01:00 same p60k-g2/p60k.logits.json
+2026-11-29T20:40:51+01:00 same p60k-g2/p60k.logprobs.json
+2026-11-29T20:40:51+01:00 runs done
+2026-11-29T20:40:51+01:00 starting ds41-1017-native again
+2026-11-29T20:40:51+01:00 window over
