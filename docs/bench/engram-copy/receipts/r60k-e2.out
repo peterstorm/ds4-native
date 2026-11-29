@@ -1,0 +1,6 @@
+Expert cache: 8800 Slots warm in 12.6 s, RAM tier 3300 records
+Backbone: 40 layers, the head and the embedding loaded in 10.3 s
+Engram rows from the copy /models/nvme2/ds41/engram.ds4n
+r60k: 60000 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.44 s) in 11.11 s (5401.0 tok/s)
+r60k continuation: 32 steps in 0.69 s (45.0 tok/s, median Round 15.37 ms); Expert Hits 71.2 % over the prompt and continuation (2887 RAM tier, 2576 store reads, 500 copied down; 4143 ms waited on Loads)
+r60k store reads by replica (1 MiB each): 26946 19422

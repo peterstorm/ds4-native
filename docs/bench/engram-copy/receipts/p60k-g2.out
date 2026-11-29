@@ -1,0 +1,5 @@
+Expert cache: 8800 Slots warm in 12.6 s, RAM tier 3300 records
+Backbone: 40 layers, the head and the embedding loaded in 10.4 s
+p60k: 60000 prompt tokens in a sweep of up to 8192 Rounds a chunk, MoE grouped (host 0.47 s) in 9.04 s (6638.1 tok/s)
+p60k continuation: 32 steps in 0.83 s (37.2 tok/s, median Round 24.26 ms); Expert Hits 72.2 % over the prompt and continuation (3407 RAM tier, 2183 store reads, 751 copied down; 4191 ms waited on Loads)
+p60k store reads by replica (1 MiB each): 22065 17229

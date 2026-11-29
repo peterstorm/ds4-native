@@ -1,0 +1,98 @@
+PASS greedy reply equals ds4n-model-run's dump over 48 tokens
+-- one conversation
+  prompt: 48 tokens, 0 reused, 48 written
+  tool loop: 144 tokens, 95 reused, 32 written
+  a resume 1 back: 223 tokens, 175 reused, 48 written
+  a resume 2 back: 317 tokens, 269 reused, 48 written
+  a resume 15 back: 398 tokens, 350 reused, 48 written
+  a resume 16 back: 478 tokens, 430 reused, 48 written
+  a resume 17 back: 557 tokens, 508 reused, 48 written
+  a resume 40 back: 613 tokens, 564 reused, 48 written
+  a resume 41 back: 668 tokens, 620 reused, 48 written
+PASS one conversation, prompt: reused 0 of 48, the cold run's logits and 48 tokens
+PASS one conversation, tool loop: reused 95 of 144, the cold run's logits and 32 tokens
+PASS one conversation, tool loop: reused 95 as planned
+PASS one conversation, a resume 1 back: reused 175 of 223, the cold run's logits and 48 tokens
+PASS one conversation, a resume 2 back: reused 269 of 317, the cold run's logits and 48 tokens
+PASS one conversation, a resume 15 back: reused 350 of 398, the cold run's logits and 48 tokens
+PASS one conversation, a resume 16 back: reused 430 of 478, the cold run's logits and 48 tokens
+PASS one conversation, a resume 17 back: reused 508 of 557, the cold run's logits and 48 tokens
+PASS one conversation, a resume 40 back: reused 564 of 613, the cold run's logits and 48 tokens
+PASS one conversation, a resume 41 back: reused 620 of 668, the cold run's logits and 48 tokens
+-- subagents
+  parent: 4500 tokens, 0 reused, 48 written
+  note: the KV held the prompt's first 3000 tokens, rings resume it from 0
+  note: set aside a 4547-token conversation (0.21 GB, 44 ms); 1 kept
+  first subagent: 4500 tokens, 0 reused, 32 written
+  note: set aside a 4531-token conversation (0.21 GB, 35 ms); 2 kept
+  second subagent: 4500 tokens, 3000 reused, 32 written
+  note: set aside a 4531-token conversation (0.21 GB, 35 ms); 3 kept
+  note: took back a 4547-token conversation (0.21 GB, 8 ms)
+  parent's next step: 4596 tokens, 4547 reused, 32 written
+  note: set aside a 4627-token conversation (0.21 GB, 46 ms); 3 kept
+  note: took back a 4531-token conversation (0.21 GB, 8 ms)
+  first subagent's next step: 4580 tokens, 4531 reused, 24 written
+PASS subagents, parent: reused 0 of 4500, the cold run's logits and 48 tokens
+PASS subagents, first subagent: reused 0 of 4500, the cold run's logits and 32 tokens
+PASS subagents, first subagent: reused 0 as planned
+PASS subagents, second subagent: reused 3000 of 4500, the cold run's logits and 32 tokens
+PASS subagents, second subagent: reused 3000 as planned
+PASS subagents, parent's next step: reused 4547 of 4596, the cold run's logits and 32 tokens
+PASS subagents, parent's next step: reused 4547 as planned
+PASS subagents, first subagent's next step: reused 4531 of 4580, the cold run's logits and 24 tokens
+PASS subagents, first subagent's next step: reused 4531 as planned
+-- chat turn after a switch
+  long reply: 3048 tokens, 0 reused, 700 written
+  note: set aside a 3747-token conversation (0.20 GB, 43 ms); 1 kept
+  another conversation: 2500 tokens, 0 reused, 32 written
+  note: set aside a 2531-token conversation (0.20 GB, 39 ms); 2 kept
+  note: took back a 3747-token conversation (0.20 GB, 8 ms)
+  next turn: 3095 tokens, 3047 reused, 24 written
+PASS chat turn after a switch, long reply: reused 0 of 3048, the cold run's logits and 700 tokens
+PASS chat turn after a switch, another conversation: reused 0 of 2500, the cold run's logits and 32 tokens
+PASS chat turn after a switch, next turn: reused 3047 of 3095, the cold run's logits and 24 tokens
+PASS chat turn after a switch, next turn: reused 3047 as planned
+-- parent's re-rendered turn after its subagent
+  note: took back a 3747-token conversation (0.20 GB, 8 ms)
+  parent's long reply: 4500 tokens, 3000 reused, 600 written
+  note: set aside a 5099-token conversation (0.21 GB, 35 ms); 3 kept
+  note: took back a 2531-token conversation (0.20 GB, 7 ms)
+  subagent: 2500 tokens, 2499 reused, 16 written
+  note: took back a 2531-token conversation (0.20 GB, 7 ms)
+  subagent's turn 2: 2556 tokens, 2516 reused, 16 written
+  subagent's turn 3: 2612 tokens, 2571 reused, 16 written
+  subagent's turn 4: 2668 tokens, 2627 reused, 16 written
+  subagent's turn 5: 2724 tokens, 2683 reused, 16 written
+  subagent's turn 6: 2780 tokens, 2739 reused, 16 written
+  subagent's turn 7: 2836 tokens, 2795 reused, 16 written
+  subagent's turn 8: 2892 tokens, 2851 reused, 16 written
+  subagent's turn 9: 2948 tokens, 2907 reused, 16 written
+  subagent's turn 10: 3004 tokens, 2963 reused, 16 written
+  note: set aside a 3019-token conversation (0.20 GB, 38 ms); 4 kept
+  note: took back a 5099-token conversation (0.21 GB, 8 ms)
+  parent's next step, its reply re-rendered: 5148 tokens, 4500 reused, 24 written
+PASS parent's re-rendered turn after its subagent, parent's long reply: reused 3000 of 4500, the cold run's logits and 600 tokens
+PASS parent's re-rendered turn after its subagent, subagent: reused 2499 of 2500, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 2: reused 2516 of 2556, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 3: reused 2571 of 2612, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 4: reused 2627 of 2668, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 5: reused 2683 of 2724, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 6: reused 2739 of 2780, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 7: reused 2795 of 2836, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 8: reused 2851 of 2892, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 9: reused 2907 of 2948, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, subagent's turn 10: reused 2963 of 3004, the cold run's logits and 16 tokens
+PASS parent's re-rendered turn after its subagent, parent's next step, its reply re-rendered: reused 4500 of 5148, the cold run's logits and 24 tokens
+PASS parent's re-rendered turn after its subagent, parent's next step, its reply re-rendered: reused 4500 as planned
+-- decoder tail
+  note: took back a 4531-token conversation (0.21 GB, 1 ms)
+  a 6000-token prompt: 6000 tokens, 3000 reused, 32 written
+  a resume 300 back into it: 5748 tokens, 5700 reused, 24 written
+PASS decoder tail, a 6000-token prompt: reused 3000 of 6000, the cold run's logits and 32 tokens
+PASS decoder tail, a resume 300 back into it: reused 5700 of 5748, the cold run's logits and 24 tokens
+PASS decoder tail, a resume 300 back into it: reused 5700 as planned
+PASS Rounds of 8 against a sweep
+PASS a 6000-token prompt in Rounds of 8 against a sweep with its Decoder tail
+PASS DSpark writes the greedy reply plain steps write
+PASS DSpark writes the sampled reply plain steps write (seed 1234, 13 of 32 drafts kept)
+PASS: 0 failure(s)

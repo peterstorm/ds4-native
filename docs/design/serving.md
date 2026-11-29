@@ -432,19 +432,26 @@ to a real block device, sized from it and checked (passed 2026-11-25).
 Where it goes: the second NVMe (M.2_3 or M.2_4, as for Store replicas). That drive went in on
 2026-11-28 as one XFS partition holding the DS4.1 Store replica, so the copy is a file beside it
 (`/models/nvme2/ds41/engram.ds4n`; the dotfiles profile takes it as `ENGRAM=`). O_DIRECT skips
-the page cache for a file there as for a partition. Expected, not yet measured: the random-token
-60K prompt waits 2.7-3.6 s of its 19.7-21.6 s on rows today (one drive, ZFS). Off ZFS that should
-fall well under 1 s, and the first drive's Expert reads lose their competition -- ~15-25 % on fresh
-prompts, nothing on decode or on prompts the ARC already holds. Less is possible: the second drive
-now also serves about half the Expert reads (Store replicas), so the rows still share a drive with
-an Expert stream, a slower one (Gen4 x4 behind the chipset, against the first drive's Gen5 x4).
+the page cache for a file there as for a partition. Measured 2026-11-29, with the Store replicas
+on (`docs/bench/engram-copy/2026-11-29-report.md`):
+- The random-token 60K prompt: 19.2 / 18.7 s → 11.1 s, **+70 %**. Launches waiting for rows fell
+  from ~3.3 s to 0. The host's wait for routing fell from ~12 s to 4.6 s, because the rows' small
+  reads no longer slow the Expert reads on the first drive.
+- Real text at 60K: 9.0 → 8.45 s, +6.5 %. It repeats about half its rows, and the ARC held most of
+  them.
+- Decode is unchanged.
+
+The 15-25 % expected beforehand counted only the wait for rows, not their cost to the Expert
+stream beside them.
 
 The copy changes where the bytes come from, never which, so outputs must not change. The gates are
 `ds4n-layer-check --gguf-meta G --engram-shards G --engram COPY` (both GPUs and the oracle take the
 copy's rows), `ds4n-serve-check --engram COPY --expect` against a dump made from the GGUF's rows,
 and the fresh 60K prompt timed on the second drive (`docs/bench/engram-copy/2026-11-29-engram.sh`
-runs all three, with the replicas on as served). Pending as of 2026-11-29: none has run yet (the
-second drive is in, the window is not); record their outcome and date here when they do.
+runs all three, with the replicas on as served). All three passed on 2026-11-29:
+- layer-check: GPUs and oracle bit-identical over layers 0-15;
+- serve-check: 45 PASS, 0 failures;
+- model-run: logits and logprobs byte-identical between GGUF rows and copy rows on both 60K prompts.
 
 ## Limits
 
