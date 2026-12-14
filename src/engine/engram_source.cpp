@@ -4,42 +4,35 @@
 #include <cstring>
 #include <optional>
 
-#include "core/gguf.hpp"
+#include "io/store_replicas.hpp"
 
 namespace ds4n::engine {
 namespace {
 
 using R = io::IoError;
 
-template <class T>
-Result<std::vector<T>, R> read_array(const io::Fd& fd, const gguf::Header& h, const std::string& key, uint32_t type) {
-  using Out = Result<std::vector<T>, R>;
-  const auto it = h.kv.find(key);
-  if (it == h.kv.end()) return Out::err({"missing GGUF metadata " + key});
-  const auto* ref = std::get_if<gguf::ArrayRef>(&it->second);
-  if (ref == nullptr || ref->element_type != type) return Out::err({key + " is not the expected array type"});
-  std::vector<std::byte> bytes(ref->count * sizeof(T));
-  if (auto r = io::pread_exact(fd, bytes, ref->file_offset); !r) return Out::err(r.error());
-  std::vector<T> out(ref->count);
-  std::memcpy(out.data(), bytes.data(), bytes.size());
-  return Out::ok(std::move(out));
-}
-
-constexpr uint32_t kGgufUint32 = 4, kGgufUint64 = 10;
 constexpr uint64_t kRow = engram::kRowBytes;
+constexpr uint64_t kRowValues = engram::kRowValues;           // a row's weights: 256 bytes
+constexpr uint64_t kRowScales = kRow - engram::kRowValues;     // and its scales: 8
 /** A staging slot: the largest window a row is read through (engram::copy_window). */
 constexpr uint64_t kSlotBytes = 2 * engram::kCopyAlign;
-/** What write_engram_copy moves at once. */
-constexpr uint64_t kCopyChunk = uint64_t{64} << 20;
+/**
+ * The rows write_engram_copy moves at once: a multiple of 512, so a chunk's 264-byte rows are whole
+ * 4 KiB units and every chunk but a table's last is written aligned (~64 MiB).
+ */
+constexpr uint64_t kChunkRows = 512 * 496;
+static_assert(kChunkRows * kRow % engram::kCopyAlign == 0, "a copy chunk is whole direct-I/O units");
+/** The largest layout file read (the 1017 layout is ~0.5 MB). */
+constexpr uint64_t kLayoutLimit = uint64_t{16} << 20;
 
 /**
- * The copy a GGUF's Engram tables of `rows` rows give: both tables present, and each row addressable by
- * the uint32 id the readers take. One rule for the copy written and the copy opened.
+ * The copy tables of `rows` rows give: both tables present, and each row addressable by the uint32 id
+ * the readers take. One rule for the copy written and the copy opened.
  */
 Result<engram::CopyLayout, R> copy_layout_for(const std::array<uint64_t, engram::kLayers>& rows) {
   using Out = Result<engram::CopyLayout, R>;
   for (int t = 0; t < engram::kLayers; t++) {
-    if (rows[t] == 0) return Out::err({"the GGUF has no Engram table " + std::to_string(t)});
+    if (rows[t] == 0) return Out::err({"the Checkpoint has no Engram table " + std::to_string(t)});
     if (rows[t] > uint64_t{UINT32_MAX} + 1) return Out::err({"Engram table " + std::to_string(t) + " has more rows than a row id addresses"});
   }
   auto layout = engram::CopyLayout::of(rows);
@@ -87,73 +80,64 @@ Result<size_t, R> pump(io::UringReader& reader, size_t n, Make make, Land land) 
   return Out::ok(landed);
 }
 
+/**
+ * Rows [first, first + count) of a released table as 264-byte rows (core/checkpoint engram_rows),
+ * into `out`. `weights` and `scales` are scratch of count x 256 and count x 8 bytes.
+ */
+Result<bool, R> released_rows(const io::Checkpoint& c, const checkpoint::EngramTable& t, uint64_t first, uint64_t count,
+                              std::span<std::byte> weights, std::span<std::byte> scales, std::span<std::byte> out) {
+  using Out = Result<bool, R>;
+  const checkpoint::Extent w{t.weights.shard, t.weights.offset + first * kRowValues, count * kRowValues};
+  const checkpoint::Extent s{t.scales.shard, t.scales.offset + first * kRowScales, count * kRowScales};
+  if (auto r = io::read_extent(c, w, weights.first(w.bytes)); !r) return Out::err(r.error());
+  if (auto r = io::read_extent(c, s, scales.first(s.bytes)); !r) return Out::err(r.error());
+  auto rows = checkpoint::engram_rows(weights.first(w.bytes), scales.first(s.bytes));
+  if (!rows) return Out::err({"Engram rows from " + std::to_string(first) + ": " + rows.error().what});
+  std::memcpy(out.data(), rows.value().data(), rows.value().size());
+  return Out::ok(true);
+}
+
 }  // namespace
 
-Result<engram::Layout, io::IoError> load_engram_layout(const std::string& gguf_path) {
-  using Out = Result<engram::Layout, io::IoError>;
-  auto header = io::read_gguf_header(gguf_path);
-  if (!header) return Out::err(header.error());
-  auto fd = io::open_file(gguf_path, io::Access::ReadBuffered);
-  if (!fd) return Out::err(fd.error());
-  const auto& h = header.value();
-  const std::string p = "deepseek41.engram.";
-  const std::string* encoding = gguf::find_string(h, p + "encoding");
-  if (encoding == nullptr || *encoding != "e4m3_e8m0_32_row264") return Out::err({"unexpected engram encoding"});
-  const uint64_t* vocab = gguf::find_uint(h, p + "compressed_vocab_size");
-  const uint64_t* pad = gguf::find_uint(h, p + "pad_id");
-  if (vocab == nullptr || pad == nullptr) return Out::err({"missing engram vocabulary metadata"});
-  auto layer_ids = read_array<uint32_t>(fd.value(), h, p + "layer_ids", kGgufUint32);
-  auto token_map = read_array<uint32_t>(fd.value(), h, p + "token_map", kGgufUint32);
-  auto primes = read_array<uint32_t>(fd.value(), h, p + "primes", kGgufUint32);
-  auto rows32 = read_array<uint32_t>(fd.value(), h, p + "rows", kGgufUint32);
-  auto multipliers = read_array<uint64_t>(fd.value(), h, p + "multipliers", kGgufUint64);
-  if (!layer_ids) return Out::err(layer_ids.error());
-  if (!token_map) return Out::err(token_map.error());
-  if (!primes) return Out::err(primes.error());
-  if (!rows32) return Out::err(rows32.error());
-  if (!multipliers) return Out::err(multipliers.error());
-  if (layer_ids.value() != std::vector<uint32_t>{1, 14}) return Out::err({"engram layers are not 1 and 14"});
-  const std::vector<uint64_t> rows(rows32.value().begin(), rows32.value().end());
-  auto layout = engram::make_layout(std::move(token_map).value(), static_cast<uint32_t>(*vocab), static_cast<uint32_t>(*pad),
-                                    primes.value(), multipliers.value(), rows);
-  if (!layout) return Out::err({layout.error().what});
+Result<engram::LayoutFile, io::IoError> load_engram_layout(const std::string& path) {
+  using Out = Result<engram::LayoutFile, io::IoError>;
+  auto file = io::read_file(path, kLayoutLimit);
+  if (!file) return Out::err(file.error());
+  auto layout = engram::parse_layout_file(file.value());
+  if (!layout) return Out::err({path + ": " + layout.error().what});
   return Out::ok(std::move(layout).value());
 }
 
-Result<EngramRows, io::IoError> EngramRows::open(const std::vector<std::string>& shards) {
-  using Out = Result<EngramRows, io::IoError>;
-  std::vector<io::Fd> fds;
-  std::vector<gguf::Header> headers;
-  for (const auto& path : shards) {
-    auto header = io::read_gguf_header(path);
-    if (!header) return Out::err(header.error());
-    headers.push_back(std::move(header).value());
-    auto fd = io::open_file(path, io::Access::ReadBuffered);
-    if (!fd) return Out::err(fd.error());
-    fds.push_back(std::move(fd).value());
-  }
-  std::array<Table, engram::kLayers> tables{};
-  for (int t = 0; t < engram::kLayers; t++) {
-    const std::string name = "blk." + std::to_string(t == 0 ? 1 : 14) + ".engram_embd.weight";
-    for (size_t s = 0; s < headers.size() && tables[t].rows == 0; s++)
-      for (const auto& info : headers[s].tensors) {
-        if (info.name != name) continue;
-        if (info.dims.size() != 2 || info.dims[0] != engram::kRowBytes) return Out::err({name + ": rows are not 264 bytes"});
-        tables[t] = {s, headers[s].data_offset + info.offset, info.dims[1]};
-        break;
-      }
-  }
-  auto reader = io::UringReader::create(kBulkDepth, false);
-  if (!reader) return Out::err(reader.error());
-  return Out::ok(EngramRows(Gguf{std::move(fds), tables, std::move(reader).value()}));
+Result<engram::Layout, io::IoError> load_engram_layout_for(const std::string& path, const std::string& store) {
+  using Out = Result<engram::Layout, io::IoError>;
+  auto file = load_engram_layout(path);
+  if (!file) return Out::err(file.error());
+  auto header = io::read_store_header(store);
+  if (!header) return Out::err(header.error());
+  if (header.value().source_revision != file.value().source)
+    return Out::err({"the Expert store " + store + " was built from " + header.value().source_revision + ", the Engram layout " + path +
+                     " derived from " + file.value().source + ": a model is one Checkpoint's"});
+  return Out::ok(std::move(file).value().layout);
 }
 
-Result<EngramRows, io::IoError> EngramRows::open_copy(const std::vector<std::string>& shards, const std::string& copy) {
+Result<EngramRows, io::IoError> EngramRows::open(const std::string& checkpoint) {
   using Out = Result<EngramRows, io::IoError>;
-  auto gguf = open(shards);
-  if (!gguf) return gguf;
+  auto c = io::open_checkpoint(checkpoint);
+  if (!c) return Out::err(c.error());
+  std::array<std::optional<checkpoint::EngramTable>, engram::kLayers> tables;
+  for (int t = 0; t < engram::kLayers; t++)
+    if (auto table = checkpoint::engram_table(c.value().index, t)) tables[t] = table.value();
+  auto reader = io::UringReader::create(kBulkDepth, false);
+  if (!reader) return Out::err(reader.error());
+  return Out::ok(EngramRows(Released{std::move(c).value(), tables, std::move(reader).value()}));
+}
+
+Result<EngramRows, io::IoError> EngramRows::open_copy(const std::string& checkpoint, const std::string& copy) {
+  using Out = Result<EngramRows, io::IoError>;
+  auto released = open(checkpoint);
+  if (!released) return released;
   std::array<uint64_t, engram::kLayers> rows{};
-  for (int t = 0; t < engram::kLayers; t++) rows[t] = gguf.value().rows(t);
+  for (int t = 0; t < engram::kLayers; t++) rows[t] = released.value().rows(t);
   auto expected = copy_layout_for(rows);
   if (!expected) return Out::err({"Engram copy " + copy + ": " + expected.error().what});
   const engram::CopyLayout& want = expected.value();
@@ -163,7 +147,7 @@ Result<EngramRows, io::IoError> EngramRows::open_copy(const std::vector<std::str
   auto size = io::file_size(fd.value());
   if (!size) return Out::err(size.error());
   if (size.value() < want.bytes())
-    return Out::err({"Engram copy " + copy + ": " + std::to_string(size.value()) + " bytes, the GGUF's tables need " +
+    return Out::err({"Engram copy " + copy + ": " + std::to_string(size.value()) + " bytes, the Checkpoint's tables need " +
                      std::to_string(want.bytes())});
   io::AlignedBuffer header(engram::kCopyHeaderBytes);
   if (auto r = io::pread_exact(fd.value(), header.span(), 0); !r) return Out::err({"Engram copy " + copy + ": " + r.error().what});
@@ -171,7 +155,7 @@ Result<EngramRows, io::IoError> EngramRows::open_copy(const std::vector<std::str
   if (!layout) return Out::err({"Engram copy " + copy + ": " + layout.error().what});
   if (!(layout.value() == want))
     return Out::err({"Engram copy " + copy + " is of other tables: rows " + std::to_string(layout.value().rows(0)) + " and " +
-                     std::to_string(layout.value().rows(1)) + ", the GGUF's " + std::to_string(rows[0]) + " and " +
+                     std::to_string(layout.value().rows(1)) + ", the Checkpoint's " + std::to_string(rows[0]) + " and " +
                      std::to_string(rows[1])});
 
   auto reader = io::UringReader::create(kBulkDepth, true);
@@ -181,23 +165,23 @@ Result<EngramRows, io::IoError> EngramRows::open_copy(const std::vector<std::str
   for (int t = 0; t < engram::kLayers; t++) {
     std::vector<uint32_t> ids;
     for (uint64_t id : engram::sample_rows(rows[t], kCopySamples)) ids.push_back(static_cast<uint32_t>(id));
-    auto from_gguf = gguf.value().read(t, ids);
-    if (!from_gguf) return Out::err(from_gguf.error());
+    auto from_checkpoint = released.value().read(t, ids);
+    if (!from_checkpoint) return Out::err(from_checkpoint.error());
     auto from_copy = c.read(t, ids);
     if (!from_copy) return Out::err({"Engram copy " + copy + ": " + from_copy.error().what});
     for (size_t i = 0; i < ids.size(); i++)
-      if (!std::equal(from_gguf.value().begin() + static_cast<ptrdiff_t>(i * kRow),
-                      from_gguf.value().begin() + static_cast<ptrdiff_t>((i + 1) * kRow),
+      if (!std::equal(from_checkpoint.value().begin() + static_cast<ptrdiff_t>(i * kRow),
+                      from_checkpoint.value().begin() + static_cast<ptrdiff_t>((i + 1) * kRow),
                       from_copy.value().begin() + static_cast<ptrdiff_t>(i * kRow)))
         return Out::err({"Engram copy " + copy + ": table " + std::to_string(t) + " row " + std::to_string(ids[i]) +
-                         " differs from the GGUF's"});
+                         " differs from the Checkpoint's"});
   }
   return Out::ok(std::move(c));
 }
 
 uint64_t EngramRows::rows(int table) const {
   if (table < 0 || table >= engram::kLayers) return 0;
-  if (const auto* g = std::get_if<Gguf>(&source_)) return g->tables[table].rows;
+  if (const auto* r = std::get_if<Released>(&source_)) return r->tables[table] ? r->tables[table]->rows : 0;
   if (const auto* c = std::get_if<Copy>(&source_)) return c->layout.rows(table);
   return 0;
 }
@@ -242,20 +226,30 @@ Result<size_t, io::IoError> EngramRows::read_all(std::span<const RowRead> reads)
   using Out = Result<size_t, io::IoError>;
   if (reads.empty()) return Out::ok(0);
   for (const auto& r : reads) {
-    if (rows(r.table) == 0) return Out::err({"Engram table " + std::to_string(r.table) + " is not in the opened shards"});
+    if (rows(r.table) == 0) return Out::err({"Engram table " + std::to_string(r.table) + " is not in the opened Checkpoint"});
     if (r.id >= rows(r.table)) return Out::err({"Engram row id out of range"});
   }
-  if (auto* g = std::get_if<Gguf>(&source_)) {
-    // Each row read where it lies in its shard, straight into the caller's buffer.
+  if (auto* src = std::get_if<Released>(&source_)) {
+    // Two reads a row, each where it lies in its shard, straight into the caller's buffer: the weights
+    // into its first 256 bytes (even requests), the scales into the last 8 (odd ones). Released rows
+    // carry no NaN check here: write_engram_copy checks every row it copies.
     const auto make = [&](size_t i) -> io::ReadRequest {
-      const Table& t = g->tables[reads[i].table];
-      return {g->fds[t.shard].get(), t.offset + uint64_t{reads[i].id} * kRow, std::as_writable_bytes(reads[i].dest), i};
+      const RowRead& r = reads[i / 2];
+      const checkpoint::EngramTable& t = *src->tables[r.table];
+      const bool scales = i % 2 == 1;
+      const checkpoint::Extent& e = scales ? t.scales : t.weights;
+      const uint64_t bytes = scales ? kRowScales : kRowValues;
+      return {src->checkpoint.fds[e.shard].get(), e.offset + uint64_t{r.id} * bytes,
+              std::as_writable_bytes(r.dest.subspan(scales ? kRowValues : 0, bytes)), i};
     };
     const auto land = [](const io::Completion& c) -> Result<bool, R> {
-      if (c.result != static_cast<int32_t>(kRow)) return Result<bool, R>::err({"Engram row read failed or short"});
+      const auto want = static_cast<int32_t>(c.tag % 2 == 1 ? kRowScales : kRowValues);
+      if (c.result != want) return Result<bool, R>::err({"Engram row read failed or short"});
       return Result<bool, R>::ok(true);
     };
-    return pump(g->reader, reads.size(), make, land);
+    auto landed = pump(src->reader, 2 * reads.size(), make, land);
+    if (!landed) return landed;
+    return Out::ok(landed.value() / 2);
   }
   auto& c = std::get<Copy>(source_);  // with no source rows() is 0, so a read was refused above
   // Each row's aligned window lands in a free staging slot (the tag), and the row is copied out of it.
@@ -283,14 +277,14 @@ Result<size_t, io::IoError> EngramRows::read_all(std::span<const RowRead> reads)
   return pump(c.reader, reads.size(), make, land);
 }
 
-Result<engram::CopyLayout, io::IoError> write_engram_copy(const std::vector<std::string>& shards, const std::string& copy,
+Result<engram::CopyLayout, io::IoError> write_engram_copy(const std::string& checkpoint, const std::string& copy,
                                                          const std::function<void(uint64_t, uint64_t)>& progress) {
   using Out = Result<engram::CopyLayout, io::IoError>;
-  auto source = EngramRows::open(shards);
+  auto source = EngramRows::open(checkpoint);
   if (!source) return Out::err(source.error());
-  const auto& g = std::get<EngramRows::Gguf>(source.value().source_);
+  const auto& src = std::get<EngramRows::Released>(source.value().source_);
   std::array<uint64_t, engram::kLayers> rows{};
-  for (int t = 0; t < engram::kLayers; t++) rows[t] = g.tables[t].rows;
+  for (int t = 0; t < engram::kLayers; t++) rows[t] = source.value().rows(t);
   auto layout = copy_layout_for(rows);
   if (!layout) return Out::err(layout.error());
   const engram::CopyLayout& l = layout.value();
@@ -314,38 +308,38 @@ Result<engram::CopyLayout, io::IoError> write_engram_copy(const std::vector<std:
 
   const uint64_t total = 2 * (rows[0] + rows[1]) * kRow;
   uint64_t done = 0;
-  io::AlignedBuffer chunk(kCopyChunk), back(kCopyChunk);
-  std::vector<std::byte> source_bytes(kCopyChunk);
+  io::AlignedBuffer chunk(kChunkRows * kRow), back(kChunkRows * kRow);
+  std::vector<std::byte> weights(kChunkRows * kRowValues), scales(kChunkRows * kRowScales), expected(kChunkRows * kRow);
 
-  // The tables, chunk by chunk: read where they lie in the GGUF, written aligned (the last chunk of a
-  // table padded with zeros up to the next table, or the copy's end).
+  // The tables, chunk by chunk: each chunk's rows made from the released weights and scales, written
+  // aligned (a table's last chunk padded with zeros up to the next table, or the copy's end).
   for (int t = 0; t < engram::kLayers; t++) {
-    const auto& at = g.tables[t];
-    const uint64_t bytes = rows[t] * kRow;
-    for (uint64_t off = 0; off < bytes; off += kCopyChunk) {
-      const uint64_t n = std::min(kCopyChunk, bytes - off);
-      if (auto r = io::pread_exact(g.fds[at.shard], chunk.span().first(n), at.offset + off); !r) return Out::err(r.error());
-      std::memset(chunk.data() + n, 0, engram::copy_align_up(n) - n);  // the padding (a table's last chunk only)
-      if (auto w = io::pwrite_exact(out.value(), chunk.span().first(engram::copy_align_up(n)), l.offset(t) + off); !w) return fail(w.error().what);
-      done += n;
+    const auto& table = *src.tables[t];
+    for (uint64_t first = 0; first < rows[t]; first += kChunkRows) {
+      const uint64_t n = std::min(kChunkRows, rows[t] - first), bytes = n * kRow;
+      if (auto r = released_rows(src.checkpoint, table, first, n, weights, scales, chunk.span()); !r) return Out::err(r.error());
+      std::memset(chunk.data() + bytes, 0, engram::copy_align_up(bytes) - bytes);  // the padding (a table's last chunk only)
+      if (auto w = io::pwrite_exact(out.value(), chunk.span().first(engram::copy_align_up(bytes)), l.offset(t) + first * kRow); !w)
+        return fail(w.error().what);
+      done += bytes;
       if (progress) progress(done, total);
     }
   }
   if (auto s = io::sync_data(out.value()); !s) return fail(s.error().what);
 
-  // Every row compared: the copy read back by direct I/O against the GGUF read again.
+  // Every row compared: the copy read back by direct I/O against the rows made again from the Checkpoint.
   auto check = io::open_file(copy, io::Access::ReadDirect);
   if (!check) return Out::err(check.error());
   for (int t = 0; t < engram::kLayers; t++) {
-    const auto& at = g.tables[t];
-    const uint64_t bytes = rows[t] * kRow;
-    for (uint64_t off = 0; off < bytes; off += kCopyChunk) {
-      const uint64_t n = std::min(kCopyChunk, bytes - off);
-      if (auto r = io::pread_exact(check.value(), back.span().first(engram::copy_align_up(n)), l.offset(t) + off); !r) return fail(r.error().what);
-      if (auto r = io::pread_exact(g.fds[at.shard], std::span(source_bytes).first(n), at.offset + off); !r) return Out::err(r.error());
-      if (std::memcmp(back.data(), source_bytes.data(), n) != 0)
-        return fail("table " + std::to_string(t) + " reads back differently near row " + std::to_string(off / kRow));
-      done += n;
+    const auto& table = *src.tables[t];
+    for (uint64_t first = 0; first < rows[t]; first += kChunkRows) {
+      const uint64_t n = std::min(kChunkRows, rows[t] - first), bytes = n * kRow;
+      if (auto r = io::pread_exact(check.value(), back.span().first(engram::copy_align_up(bytes)), l.offset(t) + first * kRow); !r)
+        return fail(r.error().what);
+      if (auto r = released_rows(src.checkpoint, table, first, n, weights, scales, expected); !r) return Out::err(r.error());
+      if (std::memcmp(back.data(), expected.data(), bytes) != 0)
+        return fail("table " + std::to_string(t) + " reads back differently near row " + std::to_string(first));
+      done += bytes;
       if (progress) progress(done, total);
     }
   }

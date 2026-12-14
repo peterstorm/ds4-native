@@ -3,7 +3,7 @@
 // read by direct I/O (`--engram PATH`, a file or a whole partition). A copy is a 4 KiB header, then
 // table 0's rows (layer 1), then table 1's (layer 14), each table starting 4 KiB aligned. What this
 // decides: where each table lies, the header's bytes, the aligned window a row is read through, and
-// which rows are compared with the GGUF at open. Writing, checking and reading a copy is
+// which rows are compared with the Checkpoint at open. Writing, checking and reading a copy is
 // engine/engram_source's.
 #include <array>
 #include <cstddef>

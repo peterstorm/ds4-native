@@ -1,11 +1,20 @@
 # ds4-native
 
-An inference engine that serves DeepSeek-V4.1-Flash-1017 at released precision on
+An inference engine that serves DeepSeek-V4.1-Flash (any release of it: 1017, 1214) at released precision on
 two discrete GPUs, streaming routed experts from NVMe (one drive, or Store replicas on several) into a VRAM cache.
+It reads DeepSeek's released Checkpoint itself; no conversion stands between them.
 
 ## Language
 
 ### Weights and storage
+
+**Checkpoint**:
+One DeepSeek-V4.1-Flash release as DeepSeek publishes it: a directory of `config.json`, `model.safetensors.index.json` and its safetensors shards, pinned by repository and revision (`deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f`). The engine's source for everything: the Expert store is built from its Experts' released codes and scales (`ds4n-store-build`, repacked into GGML MXFP4 blocks by `core/checkpoint`, values and scales untouched), the Engram rows are its Engram tensors (`layers.{1,14}.engram.embed.weight` beside `.scale`), the end-of-sequence token is its config's. A Checkpoint with shards missing opens with what it has (`io::open_checkpoint`): serving needs only the Engram shards beside the config and index. Never qualified as "HF", "model files" or "weights dir".
+_Avoid_: GGUF (the engine reads none), model (the architecture), checkpoint alone where a **KV checkpoint** could be meant
+
+**Engram layout file**:
+The Engram hashing constants of one Checkpoint — its token map onto the compressed vocabulary, pad id, the 48 bucket primes, the hash multipliers and each table's rows — as a small safetensors file (format `ds4n-engram-layout-1`, its `source` the Checkpoint's REPO@REVISION). Derived once from the Checkpoint's `config.json` and `tokenizer.json` by `tools/engram-layout` (pinned Python: the tokenizer's normalizers and NumPy's PCG64 stream are the derivation), read by `--engram-layout` and validated by `engram::parse_layout_file` through `make_layout`.
+_Avoid_: Engram metadata (the GGUF's word for it), layout alone (the store and the copy have layouts too)
 
 **Expert**:
 One routed expert of one layer: its gate, up and down matrices (40 layers × 384 = 15,360 Experts).
@@ -36,7 +45,7 @@ One 264-byte FP8 n-gram embedding (256 values + 8 E8M0 scales) read from disk by
 _Avoid_: ngram cache entry
 
 **Engram copy**:
-The two Engram tables copied out of the GGUF onto a drive of their own (a partition or a file), written by `ds4n-engram-copy --out` and read by `--engram PATH` with direct I/O (`engine::EngramRows::open_copy`). Layout (`core/engram_copy`): a 4 KiB header, then table 0 and table 1, each from a 4 KiB boundary, so a row is one aligned 4 or 8 KiB read. Checked on open against the GGUF it was copied from: the header's row counts and size, 64 sampled rows a table. The header is written last, after every row was compared, so a copy cut short is never accepted. The GGUF stays the source; without `--engram` the rows come from it as before.
+The two Engram tables of a Checkpoint as 264-byte Engram rows on a drive of their own (a partition or a file), written by `ds4n-engram-copy --out` and read by `--engram PATH` with direct I/O (`engine::EngramRows::open_copy`). Each row is the Checkpoint's 256 weights of it then its 8 scales (`checkpoint::engram_rows`, which refuses a NaN). Layout (`core/engram_copy`): a 4 KiB header, then table 0 and table 1, each from a 4 KiB boundary, so a row is one aligned 4 or 8 KiB read. Checked on open against the Checkpoint it was copied from: the header's row counts and size, 64 sampled rows a table. The header is written last, after every row was compared, so a copy cut short is never accepted. The Checkpoint stays the source; without `--engram` the rows come from it, two reads a row.
 _Avoid_: mirror (ZFS's word), cache (it holds every row, nothing is evicted), Engram store (the Expert store is another thing)
 
 ### Residency
@@ -230,7 +239,9 @@ A Miss being served in a Round (`Decoder::State::Load`): its Expert's evicted pr
 - A **Slot** holds at most one **Expert**; the **Ledger** fixes how many **Slots** each GPU has
 - On GLM-5.3 a GPU's VRAM is its **Claims**, its **Slots** and the **Runtime reserve**; a longer capacity takes **Slots**, a larger **Cohort** too, nothing else does
 - A **Miss** is served from the **RAM tier** if present there, otherwise from the **Expert store**, from any of its **Store replicas**
-- **Engram rows** come from the GGUF or, given one, its **Engram copy**: the same bytes, so the choice changes only which drive serves them
+- **Engram rows** come from the **Checkpoint** or, given one, its **Engram copy**: the same bytes, so the choice changes only which drive serves them
+- An **Expert store**, an **Engram copy** and an **Engram layout file** each hold one **Checkpoint** (the store's header and the layout file name its revision); a model is served from one **Checkpoint**'s, never a mix
+- A **Checkpoint** shard holding only built **Experts** may leave the disk once their layers are verified in the **Expert store** (`ds4n-store-build --verify`); the Engram shards stay, the **Engram copy**'s source
 - A **Round** contains one to eight rows; a **Step** is a one-row **Round**; a **Round**'s **Routing plan** is the union of its rows' Experts, whatever their **Lanes**
 - A live **Session** occupies one **Lane**; a **KV checkpoint** is a Session in no Lane
 - A **KV checkpoint** holds one **Session** at one position; a later checkpoint of the same conversation replaces it
@@ -256,6 +267,7 @@ A Miss being served in a Round (`Decoder::State::Load`): its Expert's evicted pr
 
 - "cache" was used for the **Expert cache**, the RAM page cache, ZFS ARC and **KV checkpoints** — resolved: say **Expert cache**, page cache, ARC or **KV checkpoint**.
 - "slot" in Project Maya also means a parked conversation — resolved: here **Slot** is VRAM for an **Expert**; parked conversations are **KV checkpoints**.
-- "shard" means split files (GGUF parts, HF safetensors) only — a GPU's share of an **Expert** is a **Half**.
+- "shard" means split files (a **Checkpoint**'s safetensors, GLM-5.3's source files) only — a GPU's share of an **Expert** is a **Half**.
+- "checkpoint" meant both DeepSeek's release and a Session set aside in RAM — resolved: the release is the **Checkpoint**; the Session is always a **KV checkpoint** (and `--checkpoint-gb` its budget, `--checkpoint-dir` the Checkpoint).
 - "live Session" meant the one conversation on the GPUs — resolved: with **Lanes** there is one per Lane; say "a Lane's Session", and "the live Session" only where one Lane is meant.
 - "chunk" in the decoder (`Decoder::Gpu::Chunk`, `--sweep` chunks) is a **Cohort** — not an **Expert record** (which prose must not call a chunk); the code keeps the name for now.

@@ -47,14 +47,31 @@ Result<std::vector<Fd>, IoError> open_replicas(const std::vector<std::string>& p
   return R::ok(std::move(out));
 }
 
+namespace {
+
+Result<store::StoreHeader, IoError> header_of(const Fd& fd, const std::string& path) {
+  using R = Result<store::StoreHeader, IoError>;
+  std::vector<std::byte> header(store::kHeaderBytes);
+  if (auto r = pread_exact(fd, header, 0); !r) return R::err(std::move(r).error());
+  auto h = store::decode_header(header);
+  if (!h) return R::err(IoError{path + ": Expert store header: " + h.error().what});
+  return R::ok(std::move(h).value());
+}
+
+}  // namespace
+
 Result<Fd, IoError> open_store(const std::string& path) {
   using R = Result<Fd, IoError>;
   auto fd = open_file(path, Access::ReadBuffered);
   if (!fd) return fd;
-  std::vector<std::byte> header(store::kHeaderBytes);
-  if (auto r = pread_exact(fd.value(), header, 0); !r) return R::err(std::move(r).error());
-  if (auto h = store::decode_header(header); !h) return R::err(IoError{path + ": Expert store header: " + h.error().what});
+  if (auto h = header_of(fd.value(), path); !h) return R::err(std::move(h).error());
   return fd;
+}
+
+Result<store::StoreHeader, IoError> read_store_header(const std::string& path) {
+  auto fd = open_file(path, Access::ReadBuffered);
+  if (!fd) return Result<store::StoreHeader, IoError>::err(std::move(fd).error());
+  return header_of(fd.value(), path);
 }
 
 ReplicaReader::ReplicaReader(std::vector<Fd> replicas, UringReader reader, uint32_t depth, unsigned queue_depth)

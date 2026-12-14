@@ -5,7 +5,7 @@
 // the attention and MoE outputs after their exchanges, and the stream. Engram
 // table rows are random (identical on both sides) unless real tables are given.
 //   ds4n-layer-check --backbone SAFETENSORS --store STORE[,STORE...] [--first L] [--layers N] [--steps S]
-//                    [--expert-layers M] [--gguf-meta GGUF --engram-shards A,B,... [--engram PATH]] [--head 1]
+//                    [--expert-layers M] [--engram-layout FILE --checkpoint-dir DIR [--engram PATH]] [--head 1]
 //                    [--round R] [--timing N] [--launches graphs|eager] [--per-layer 1] [--slots N --ram-records R]
 // --round R (1 to 8, default 1) runs the decoder's steps in Rounds of R rows, layer by layer; the
 // oracle still decodes one token at a time, so every row must match sequential decode.
@@ -13,8 +13,8 @@
 // times N more steps in Rounds on the GPUs alone (pseudo-random tokens) under the same Expert cache.
 // --launches picks how the decoder issues kernels: replayed CUDA graphs (the default) or eager
 // launches. Timing launches one graph per Round (decode_round) unless --per-layer 1 launches one per layer.
-// With --gguf-meta (a GGUF carrying deepseek41.engram.*) and --engram-shards (the files holding
-// the Engram tables), Engram layers hash the tokens and read real table rows; --engram PATH reads
+// With --engram-layout (the Engram layout file, tools/engram-layout) and --checkpoint-dir (the
+// Checkpoint holding the Engram tables), Engram layers hash the tokens and read real table rows; --engram PATH reads
 // them from an Engram copy of those tables instead (the GPUs and the oracle take the same rows).
 // --expert-layers M reads layer L's Experts from store layer L % M (a store holding only the
 // first M layers can still exercise later layers: exactness needs the same Experts on both sides).
@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
   std::string backbone_path;
   std::vector<std::string> store_paths;  // Store replicas (core/store_replicas)
   int first = 0, layers = 4, steps = 3, expert_layers = model::kLayers, round_rows = 1;
-  std::string gguf_meta, engram_shards, engram_copy;
+  std::string layout_path, checkpoint_dir, engram_copy;
   bool with_head = false;
   int timing_steps = 0;
   uint32_t slot_count = 0, ram_records = 0;
@@ -129,8 +129,8 @@ int main(int argc, char** argv) {
     else if (s == "--steps") steps = std::stoi(argv[++i]);
     else if (s == "--first") first = std::stoi(argv[++i]);
     else if (s == "--expert-layers") expert_layers = std::stoi(argv[++i]);
-    else if (s == "--gguf-meta") gguf_meta = argv[++i];
-    else if (s == "--engram-shards") engram_shards = argv[++i];
+    else if (s == "--engram-layout") layout_path = argv[++i];
+    else if (s == "--checkpoint-dir") checkpoint_dir = argv[++i];
     else if (s == "--engram") engram_copy = argv[++i];
     else if (s == "--head" && argv[++i] == std::string("1")) with_head = true;
     else if (s == "--timing") timing_steps = std::stoi(argv[++i]);
@@ -218,25 +218,20 @@ int main(int argc, char** argv) {
     return {fp4_dot(it->second.gate, 160), fp4_dot(it->second.up, 160), fp4_dot(it->second.down, 36), 1152, 160, 5120};
   };
 
-  // Engram: real hashed rows when the metadata and tables are given, else random rows. Both tables'
+  // Engram: real hashed rows when the layout and the Checkpoint are given, else random rows. Both tables'
   // rows are known at the token's start; tables of Engram layers outside the range stay zero.
   std::optional<engram::Layout> engram_layout;
   std::optional<engine::EngramRows> engram_rows;
-  if (!gguf_meta.empty()) {
-    auto layout = engine::load_engram_layout(gguf_meta);
+  if (!layout_path.empty() != !checkpoint_dir.empty()) die("--engram-layout and --checkpoint-dir go together");
+  if (!layout_path.empty()) {
+    auto layout = engine::load_engram_layout(layout_path);
     if (!layout) die(layout.error().what);
-    engram_layout = std::move(layout).value();
-    std::vector<std::string> shards;
-    for (size_t start = 0; start < engram_shards.size();) {
-      const size_t comma = engram_shards.find(',', start);
-      shards.push_back(engram_shards.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
-      start = comma == std::string::npos ? engram_shards.size() : comma + 1;
-    }
-    auto rows = engram_copy.empty() ? engine::EngramRows::open(shards) : engine::EngramRows::open_copy(shards, engram_copy);
+    engram_layout = std::move(layout).value().layout;
+    auto rows = engram_copy.empty() ? engine::EngramRows::open(checkpoint_dir) : engine::EngramRows::open_copy(checkpoint_dir, engram_copy);
     if (!rows) die(rows.error().what);
     engram_rows = std::move(rows).value();
   } else if (!engram_copy.empty()) {
-    die("--engram needs --gguf-meta and --engram-shards, the tables it is checked against");
+    die("--engram needs --engram-layout and --checkpoint-dir, the tables it is checked against");
   }
   engram::History history;
   std::mt19937 rng(21);
