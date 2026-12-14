@@ -1,5 +1,5 @@
 // io/store_replicas: Store replicas opened and checked on real files (temp dir), in DS4.1's store
-// format; GLM-5.3's opener is tested beside its store (test_glm53_store.cpp).
+// format.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -11,7 +11,7 @@
 
 #include "core/store_layout.hpp"
 #include "io/store_replicas.hpp"
-#include "glm53_fixtures.hpp"  // TempDir, write_at: format-free
+#include "fixtures.hpp"
 
 using namespace ds4n;
 using namespace ds4n::test;

@@ -1,8 +1,8 @@
 #pragma once
 // Imperative shell: Store replicas (core/store_replicas.hpp) opened, checked and read. A replica is a
 // copy of one Expert store on its own drive; reads spread over them so the drives' bandwidth adds up.
-// Each store format checks its own header (DS4.1's here, GLM-5.3's in io/glm53_store.hpp); what makes
-// copies replicas of one store, and how reads spread over them, is the same for both.
+// The header is checked by the opener open_replicas is given (open_store, below); what makes copies
+// replicas of one store, and how reads spread over them, does not depend on it.
 #include <cstddef>
 #include <cstdint>
 #include <functional>
