@@ -1,18 +1,18 @@
-// ds4n-engram-copy: write an Engram copy -- the GGUF's two Engram tables on a drive of their own, read
-// by direct I/O with --engram -- or check one.
+// ds4n-engram-copy: write an Engram copy -- the Checkpoint's two Engram tables as 264-byte rows on a
+// drive of their own, read by direct I/O with --engram -- or check one.
 //
-//   ds4n-engram-copy --out PATH GGUF...      write PATH (a file, or a partition at least as large),
-//                                            then compare every row with the GGUF; the header last
-//   ds4n-engram-copy --check PATH GGUF...    the check ds4n-serve makes at open (header, size, and
-//                                            EngramRows::kCopySamples rows of each table)
+//   ds4n-engram-copy --out PATH CHECKPOINT     write PATH (a file, or a partition at least as large),
+//                                              then compare every row with the Checkpoint's; the header last
+//   ds4n-engram-copy --check PATH CHECKPOINT   the check ds4n-serve makes at open (header, size, and
+//                                              EngramRows::kCopySamples rows of each table)
 //
-// GGUF... is the model's GGUF (one merged file, or the split parts holding blk.{1,14}.engram_embd).
-// Writing takes as long as reading the tables twice (2 x ~94 GiB) and writing them once.
+// CHECKPOINT is the Checkpoint directory (config.json, model.safetensors.index.json, and at least the
+// shards holding layers.{1,14}.engram.embed). Writing takes as long as reading the tables twice
+// (2 x ~94 GiB) and writing them once.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <vector>
 
 #include "engine/engram_source.hpp"
 
@@ -28,26 +28,26 @@ namespace {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string out, check;
-  std::vector<std::string> shards;
+  std::string out, check, checkpoint;
   for (int i = 1; i < argc; i++) {
     const std::string s = argv[i];
     if (s == "--out" && i + 1 < argc) out = argv[++i];
     else if (s == "--check" && i + 1 < argc) check = argv[++i];
     else if (s.starts_with("--")) die("unknown option " + s);
-    else shards.push_back(s);
+    else if (checkpoint.empty()) checkpoint = s;
+    else die("one Checkpoint directory");
   }
-  if (out.empty() == check.empty() || shards.empty())
-    die("usage: ds4n-engram-copy --out PATH GGUF...  |  ds4n-engram-copy --check PATH GGUF...");
+  if (out.empty() == check.empty() || checkpoint.empty())
+    die("usage: ds4n-engram-copy --out PATH CHECKPOINT  |  ds4n-engram-copy --check PATH CHECKPOINT");
 
   using Clock = std::chrono::steady_clock;
   const auto t0 = Clock::now();
   const auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - t0).count(); };
 
   if (!check.empty()) {
-    auto rows = engine::EngramRows::open_copy(shards, check);
+    auto rows = engine::EngramRows::open_copy(checkpoint, check);
     if (!rows) die(rows.error().what);
-    std::printf("%s: an Engram copy of the GGUF's tables (%u rows of each checked, %.1f s)\n", check.c_str(),
+    std::printf("%s: an Engram copy of the Checkpoint's tables (%u rows of each checked, %.1f s)\n", check.c_str(),
                 engine::EngramRows::kCopySamples, seconds());
     return 0;
   }
@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "\r%s %d%% (%.1f GB of %.1f, %.0f s)", done * 2 <= total ? "writing" : "checking", percent,
                  static_cast<double>(done) / 1e9, static_cast<double>(total) / 1e9, seconds());
   };
-  auto layout = engine::write_engram_copy(shards, out, progress);
+  auto layout = engine::write_engram_copy(checkpoint, out, progress);
   std::fprintf(stderr, "\n");
   if (!layout) die(layout.error().what);
   std::printf("%s: Engram copy written and every row checked, tables of %llu and %llu rows, %llu bytes, %.1f s\n",

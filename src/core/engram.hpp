@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/result.hpp"
@@ -28,7 +29,7 @@ struct LayoutError {
   std::string what;
 };
 
-/** Validated hashing constants (from the GGUF's deepseek41.engram.* metadata). */
+/** Validated hashing constants (from the Engram layout file, parse_layout_file). */
 struct Layout {
   std::vector<uint32_t> token_map;  // vocab id -> compressed id
   uint32_t compressed_vocab;
@@ -41,6 +42,24 @@ struct Layout {
 Result<Layout, LayoutError> make_layout(std::vector<uint32_t> token_map, uint32_t compressed_vocab, uint32_t pad_id,
                                         std::span<const uint32_t> primes /*48*/, std::span<const uint64_t> multipliers /*8*/,
                                         std::span<const uint64_t> rows /*2*/);
+
+/** The Engram layout file's format and the row encoding it describes (its metadata). */
+inline constexpr std::string_view kLayoutFormat = "ds4n-engram-layout-1";
+inline constexpr std::string_view kRowEncoding = "e4m3_e8m0_32_row264";
+
+/** An Engram layout file's content: the layout, and the Checkpoint it was derived from. */
+struct LayoutFile {
+  Layout layout;
+  std::string source;  // REPO@REVISION, as an Expert store's header names its Checkpoint
+};
+
+/**
+ * The layout an Engram layout file holds (tools/engram-layout writes it from a Checkpoint's config and
+ * tokenizer): a safetensors file of token_map I32 [vocab], layer_ids I32 [2] (1 and 14), primes I32
+ * [2, 24], multipliers I64 [2, 4] and rows I64 [2], with format, encoding, compressed_vocab_size,
+ * pad_id and source in its metadata; validated by make_layout. `file` is the whole file.
+ */
+Result<LayoutFile, LayoutError> parse_layout_file(std::span<const std::byte> file);
 
 /** The compressed ids of the last 3 tokens, newest first; kDead before the start. */
 struct History {

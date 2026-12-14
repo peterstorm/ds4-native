@@ -8,7 +8,7 @@
 
 #include "core/expert_cache.hpp"
 #include "core/store_layout.hpp"
-#include "io/file.hpp"
+#include "io/checkpoint.hpp"
 
 namespace ds4n::engine {
 
@@ -87,18 +87,15 @@ FullModel load_full_model(const FullModelConfig& c) {
                  model::kDraftStages * model::kDraftExperts, seconds_since(t_draft));
   }
 
-  m.layout = take(load_engram_layout(c.gguf), c.gguf);
+  m.layout = take(load_engram_layout_for(c.engram_layout, c.stores.front()), "--engram-layout");
   if (c.engram.empty()) {
-    m.rows = take(EngramRows::open({c.gguf}), c.gguf);
+    m.rows = take(EngramRows::open(c.checkpoint), c.checkpoint);
   } else {
-    m.rows = take(EngramRows::open_copy({c.gguf}, c.engram), "--engram");
+    m.rows = take(EngramRows::open_copy(c.checkpoint, c.engram), "--engram");
     std::fprintf(stderr, "ds4n: Engram rows from the copy %s (header, size and %u rows of each table checked)\n", c.engram.c_str(),
                  EngramRows::kCopySamples);
   }
-  const gguf::Header header = take(io::read_gguf_header(c.gguf), c.gguf);
-  const uint64_t* eos = gguf::find_uint(header, "tokenizer.ggml.eos_token_id");
-  if (eos == nullptr) throw std::runtime_error(c.gguf + ": no tokenizer.ggml.eos_token_id");
-  m.eos = static_cast<int32_t>(*eos);
+  m.eos = take(io::read_checkpoint_config(c.checkpoint), c.checkpoint).eos_token_id;
   return m;
 }
 

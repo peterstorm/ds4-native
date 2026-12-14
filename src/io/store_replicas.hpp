@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/result.hpp"
+#include "core/store_layout.hpp"
 #include "io/file.hpp"
 #include "io/uring_reader.hpp"
 
@@ -31,6 +32,9 @@ Result<std::vector<Fd>, IoError> open_replicas(const std::vector<std::string>& p
 
 /** DS4.1's Expert store at `path`, open buffered, its header checked against this build (core/store_layout). */
 Result<Fd, IoError> open_store(const std::string& path);
+
+/** The header of DS4.1's Expert store at `path`, checked against this build: what names its Checkpoint. */
+Result<store::StoreHeader, IoError> read_store_header(const std::string& path);
 
 /** One read of a batch: `dest.size()` bytes of the store at `offset`, whichever replica serves it. */
 struct StoreRead {

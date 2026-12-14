@@ -8,7 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Functional core: pure C++, no CUDA, no I/O. Everything here is unit-testable on CPU.
 add_library(ds4n_core STATIC
-  src/core/gguf.cpp
+  src/core/checkpoint.cpp
   src/core/store_layout.cpp
   src/core/ledger.cpp
   src/core/expert_cache.cpp
@@ -65,6 +65,7 @@ target_compile_options(ds4n_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 # Imperative shell: files and io_uring.
 find_library(URING_LIB uring REQUIRED)
 add_library(ds4n_io STATIC
+  src/io/checkpoint.cpp
   src/io/file.cpp
   src/io/uring_reader.cpp
   src/io/store_replicas.cpp
@@ -72,7 +73,7 @@ add_library(ds4n_io STATIC
 target_link_libraries(ds4n_io PUBLIC ds4n_core ${URING_LIB})
 target_compile_options(ds4n_io PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-# Engine shell (host side): loading Backbone layers, and Engram rows from the GGUF or an Engram copy.
+# Engine shell (host side): loading Backbone layers, and Engram rows from the Checkpoint or an Engram copy.
 add_library(ds4n_engine STATIC src/engine/host_layer.cpp src/engine/engram_source.cpp)
 target_link_libraries(ds4n_engine PUBLIC ds4n_io)
 target_compile_options(ds4n_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -191,7 +192,7 @@ enable_testing()
 find_package(doctest REQUIRED)
 add_executable(ds4n_tests
   tests/main.cpp
-  tests/core/test_gguf.cpp
+  tests/core/test_checkpoint.cpp
   tests/core/test_store_layout.cpp
   tests/core/test_ledger.cpp
   tests/core/test_expert_cache.cpp

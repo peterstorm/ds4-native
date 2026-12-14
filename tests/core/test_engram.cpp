@@ -1,32 +1,19 @@
 #include <doctest/doctest.h>
 
+#include <cstring>
 #include <map>
+#include <string>
 #include <random>
 #include <vector>
 
 #include "core/engram.hpp"
 #include "core/mx_reference.hpp"
+#include "../engram_layout_fixture.hpp"
 
 using namespace ds4n::engram;
+using namespace ds4n::engram::fixture;
 
 namespace {
-
-/** A small valid layout: 3 distinct primes per (layer, column), multipliers odd and bounded. */
-Layout small_layout(uint32_t vocab, uint32_t compressed) {
-  std::vector<uint32_t> map(vocab);
-  for (uint32_t i = 0; i < vocab; i++) map[i] = (i * 7 + 3) % compressed;
-  std::vector<uint32_t> primes;
-  std::vector<uint64_t> rows(2, 0), mult = {1000003, 999983, 7777777, 31, 4242425, 17, 999999937, 3};
-  const uint32_t pool[] = {101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179,
-                           181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269,
-                           271, 277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367};
-  for (int layer = 0; layer < kLayers; layer++)
-    for (int c = 0; c < kCols; c++) {
-      primes.push_back(pool[layer * kCols + c]);
-      rows[layer] += primes.back();
-    }
-  return make_layout(map, compressed, 2, primes, mult, rows).value();
-}
 
 /**
  * The reference's vectorized formulation, independently: for every position,
@@ -64,6 +51,49 @@ std::vector<std::array<std::array<uint32_t, kCols>, kLayers>> reference_hashes(c
 }
 
 }  // namespace
+
+TEST_CASE("property: a layout written as a layout file parses back to the same layout") {
+  for (uint32_t vocab : {1u, 17u, 1000u})
+    for (uint32_t compressed : {3u, 11u, 997u}) {
+      const Layout l = small_layout(vocab, compressed);
+      const auto parsed = parse_layout_file(file_of(parts_of(l)));
+      REQUIRE_MESSAGE(parsed.is_ok(), (parsed.is_ok() ? "" : parsed.error().what));
+      CHECK(same_layout(parsed.value().layout, l));
+      CHECK(parsed.value().source == "deepseek-ai/DeepSeek-V4.1-Flash@test");
+    }
+}
+
+TEST_CASE("parse_layout_file refuses another format, a layout make_layout refuses, and broken files") {
+  const LayoutParts good = parts_of(small_layout(100, 37));
+  REQUIRE(parse_layout_file(file_of(good)).is_ok());
+  const auto refused = [&](auto change) {
+    LayoutParts p = good;
+    change(p);
+    return !parse_layout_file(file_of(p)).is_ok();
+  };
+  CHECK(refused([](LayoutParts& p) { p.meta["format"] = "ds4n-engram-layout-2"; }));
+  CHECK(refused([](LayoutParts& p) { p.meta["encoding"] = "q8_row272"; }));
+  CHECK(refused([](LayoutParts& p) { p.meta.erase("pad_id"); }));
+  CHECK(refused([](LayoutParts& p) { p.meta.erase("source"); }));
+  CHECK(refused([](LayoutParts& p) { p.meta["source"] = "8108c1f"; }));  // a revision without its repository
+  CHECK(refused([](LayoutParts& p) { p.meta["compressed_vocab_size"] = "37x"; }));
+  CHECK(refused([](LayoutParts& p) { p.meta["pad_id"] = "-1"; }));
+  CHECK(refused([](LayoutParts& p) { p.layer_ids = {1, 13}; }));
+  CHECK(refused([](LayoutParts& p) { p.layer_ids = {1, 14, 27}; }));
+  CHECK(refused([](LayoutParts& p) { p.token_map[5] = -1; }));
+  CHECK(refused([](LayoutParts& p) { p.token_map[5] = 37; }));       // past the compressed vocabulary
+  CHECK(refused([](LayoutParts& p) { p.token_map_dtype = "U8"; }));  // not I32
+  CHECK(refused([](LayoutParts& p) { p.primes[0] = -101; }));
+  CHECK(refused([](LayoutParts& p) { p.multipliers[2] = -p.multipliers[2]; }));
+  CHECK(refused([](LayoutParts& p) { p.multipliers[2] += 1; }));     // even
+  CHECK(refused([](LayoutParts& p) { p.rows[1] += 1; }));            // the primes do not tile it
+  CHECK(refused([](LayoutParts& p) { p.rows[0] = 0; }));
+
+  auto truncated = file_of(good);
+  truncated.resize(truncated.size() - 8);
+  CHECK_FALSE(parse_layout_file(truncated).is_ok());
+  CHECK_FALSE(parse_layout_file(std::vector<std::byte>(4)).is_ok());
+}
 
 TEST_CASE("make_layout rejects inconsistent metadata") {
   std::vector<uint32_t> primes(48, 101);

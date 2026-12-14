@@ -1,8 +1,11 @@
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstring>
+#include <random>
 #include <vector>
 
+#include "core/mx_reference.hpp"
 #include "core/mx_tiles.hpp"
 #include "core/store_layout.hpp"
 
@@ -27,12 +30,26 @@ std::vector<std::byte> pattern(uint32_t matrix, uint64_t rows, uint64_t row_byte
   return m;
 }
 
-ds4n::gguf::TensorIndex index_with(uint32_t type, std::vector<uint64_t> gate_dims) {
-  ds4n::gguf::TensorIndex idx;
-  const uint64_t bytes = kMatrixBytes * kExperts;
-  idx.emplace("blk.3.ffn_gate_exps.weight", ds4n::gguf::Located{gate_dims, type, 0, 4096, bytes});
-  idx.emplace("blk.3.ffn_up_exps.weight", ds4n::gguf::Located{{5120, 2304, 384}, 39, 1, 8192, bytes});
-  idx.emplace("blk.3.ffn_down_exps.weight", ds4n::gguf::Located{{2304, 5120, 384}, 39, 2, 16384, bytes});
+using ds4n::safetensors::Dtype;
+
+/**
+ * Layer 3 Expert 10's released matrices, as a Checkpoint index places them: w1 (gate) in shard 0, w3
+ * (up) in shard 1, w2 (down) in shard 2, each its codes then its scales. `gate_codes` and
+ * `gate_codes_dtype` stand in for the gate's codes tensor, to refuse.
+ */
+ds4n::checkpoint::TensorIndex index_with(Dtype gate_codes_dtype, std::vector<uint64_t> gate_codes) {
+  ds4n::checkpoint::TensorIndex idx;
+  const auto put = [&](const std::string& name, uint32_t shard, Dtype d, std::vector<uint64_t> shape, uint64_t offset) {
+    uint64_t n = ds4n::safetensors::dtype_bytes(d);
+    for (uint64_t s : shape) n *= s;
+    idx.emplace("layers.3.ffn.experts.10." + name, ds4n::checkpoint::Located{shard, {d, std::move(shape), offset, n}});
+  };
+  put("w1.weight", 0, gate_codes_dtype, std::move(gate_codes), 4096);
+  put("w1.scale", 0, Dtype::F8_E8M0, {2304, 160}, 4096 + 2304 * 2560);
+  put("w3.weight", 1, Dtype::I8, {2304, 2560}, 8192);
+  put("w3.scale", 1, Dtype::F8_E8M0, {2304, 160}, 8192 + 2304 * 2560);
+  put("w2.weight", 2, Dtype::I8, {5120, 1152}, 16384);
+  put("w2.scale", 2, Dtype::F8_E8M0, {5120, 72}, 16384 + 5120 * 1152);
   return idx;
 }
 
@@ -95,19 +112,79 @@ TEST_CASE("build_record rejects wrongly sized sources") {
   CHECK_FALSE(build_record(ok, ok, small).is_ok());
 }
 
-TEST_CASE("expert_source finds each matrix of an Expert and validates the tensors") {
-  auto idx = index_with(39, {5120, 2304, 384});
+TEST_CASE("expert_source finds each released matrix of an Expert and validates the tensors") {
+  auto idx = index_with(Dtype::I8, {2304, 2560});
   auto src = expert_source(idx, {3, 10});
   REQUIRE(src.is_ok());
-  CHECK(src.value().gate.shard == 0);
-  CHECK(src.value().gate.offset == 4096 + 10 * kMatrixBytes);
-  CHECK(src.value().up.offset == 8192 + 10 * kMatrixBytes);
-  CHECK(src.value().down.shard == 2);
-  CHECK(src.value().down.bytes == kMatrixBytes);
-  CHECK_FALSE(expert_source(idx, {4, 0}).is_ok());              // layer not in index
-  CHECK_FALSE(expert_source(idx, {3, 384}).is_ok());            // expert out of range
-  CHECK_FALSE(expert_source(index_with(8, {5120, 2304, 384}), {3, 0}).is_ok());   // not MXFP4
-  CHECK_FALSE(expert_source(index_with(39, {2304, 5120, 384}), {3, 0}).is_ok());  // transposed
+  const auto& s = src.value();
+  CHECK(s.gate.codes.shard == 0);
+  CHECK(s.gate.codes.offset == 4096);
+  CHECK(s.gate.codes.bytes == 2304 * 2560);
+  CHECK(s.gate.scales.bytes == 2304 * 160);
+  CHECK(s.up.codes.shard == 1);
+  CHECK(s.down.codes.shard == 2);
+  CHECK(s.down.scales.offset == 16384 + 5120 * 1152);
+  // Codes and scales of a matrix are its kMatrixBytes, as GGML blocks hold them.
+  for (const auto& m : {s.gate, s.up, s.down}) CHECK(m.codes.bytes + m.scales.bytes == kMatrixBytes);
+  CHECK_FALSE(expert_source(idx, {3, 11}).is_ok());              // Expert not in the index
+  CHECK_FALSE(expert_source(idx, {4, 10}).is_ok());              // layer not in the index
+  CHECK_FALSE(expert_source(idx, {3, 384}).is_ok());             // Expert out of range
+  CHECK_FALSE(expert_source(idx, {40, 10}).is_ok());             // layer out of range
+  CHECK_FALSE(expert_source(index_with(Dtype::U8, {2304, 2560}), {3, 10}).is_ok());  // codes not I8
+  CHECK_FALSE(expert_source(index_with(Dtype::I8, {2560, 2304}), {3, 10}).is_ok());  // transposed
+}
+
+TEST_CASE("released_record: the record's GGML blocks decode to the released values and scales") {
+  std::mt19937 rng(7);
+  const auto random = [&](uint64_t n, bool scales) {
+    std::vector<std::byte> v(n);
+    for (auto& b : v) {
+      auto x = static_cast<uint8_t>(rng());
+      if (scales && x == 0xFF) x = 0x7F;  // a NaN scale is refused, not stored
+      b = std::byte{x};
+    }
+    return v;
+  };
+  const auto gc = random(kIntermediate * kHidden / 2, false), gs = random(kIntermediate * kHidden / 32, true);
+  const auto uc = random(kIntermediate * kHidden / 2, false), us = random(kIntermediate * kHidden / 32, true);
+  const auto dc = random(kHidden * kIntermediate / 2, false), ds = random(kHidden * kIntermediate / 32, true);
+  const auto rec = released_record({gc, gs, uc, us, dc, ds});
+  REQUIRE(rec.is_ok());
+  REQUIRE(rec.value().size() == kRecordStride);
+  // Half h's parts as GGML rows: a gate row of Half h is released row h * kHalfRows + r; a down row
+  // holds the released row's blocks [h * kHalfDownBlocks, +kHalfDownBlocks).
+  for (uint32_t h = 0; h < kHalves; h++)
+    for (int p = 0; p < 3; p++) {
+      const auto part = untiled_part(rec.value(), h, p);
+      const auto& codes = p == 0 ? gc : p == 1 ? uc : dc;
+      const auto& scales = p == 0 ? gs : p == 1 ? us : ds;
+      const uint64_t row_blocks = p < 2 ? kGateBlocks : kHalfDownBlocks, released_blocks = p < 2 ? kGateBlocks : 2 * kHalfDownBlocks;
+      const uint64_t rows = p < 2 ? kHalfRows : kHidden;
+      for (uint64_t r = 0; r < rows; r += 97)
+        for (uint64_t b = 0; b < row_blocks; b += 13) {
+          const uint64_t rr = p < 2 ? h * kHalfRows + r : r, rb = p < 2 ? b : h * kHalfDownBlocks + b;
+          const uint64_t block = rr * released_blocks + rb;
+          const std::span<const std::byte, 17> g(part.data() + (r * row_blocks + b) * 17, 17);
+          REQUIRE(g[0] == scales[block]);
+          for (uint64_t i = 0; i < 32; i++) {
+            const auto c = static_cast<uint8_t>(codes[block * 16 + i / 2]);
+            const float released = ds4n::mx::e2m1_value(i % 2 == 0 ? (c & 0x0F) : (c >> 4));
+            REQUIRE(ds4n::mx::ggml_block_element(g, i) == released);
+            REQUIRE(std::signbit(ds4n::mx::ggml_block_element(g, i)) == std::signbit(released));
+          }
+        }
+    }
+}
+
+TEST_CASE("released_record refuses a NaN scale or a matrix of the wrong size, naming the matrix") {
+  std::vector<std::byte> codes(kIntermediate * kHidden / 2), scales(kIntermediate * kHidden / 32, std::byte{0x7F});
+  CHECK(released_record({codes, scales, codes, scales, codes, scales}).is_ok());
+  auto nan = scales;
+  nan[5] = std::byte{0xFF};
+  const auto r = released_record({codes, scales, codes, scales, codes, nan});
+  REQUIRE_FALSE(r.is_ok());
+  CHECK(r.error().what.starts_with("down: "));
+  CHECK_FALSE(released_record({std::span(codes).first(100), scales, codes, scales, codes, scales}).is_ok());
 }
 
 TEST_CASE("store header round-trips and refuses other layouts") {

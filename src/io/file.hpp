@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "core/gguf.hpp"
 #include "core/safetensors.hpp"
 #include "core/result.hpp"
 
@@ -63,8 +62,8 @@ class AlignedBuffer {
   size_t size_;
 };
 
-/** Read a GGUF header, growing the prefix until the parser has enough. */
-Result<gguf::Header, IoError> read_gguf_header(const std::string& path);
+/** A whole file of at most `limit` bytes (config, index and layout files; buffered). */
+Result<std::vector<std::byte>, IoError> read_file(const std::string& path, uint64_t limit);
 
 /** Read a safetensors header, growing the prefix until the parser has enough; every tensor must lie in the file. */
 Result<safetensors::Header, IoError> read_safetensors_header(const std::string& path);

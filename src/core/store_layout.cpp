@@ -8,19 +8,17 @@ namespace ds4n::store {
 namespace {
 
 constexpr char kMagic[8] = {'D', 'S', '4', 'N', 'E', 'X', 'P', '1'};
-constexpr uint32_t kMxfp4 = static_cast<uint32_t>(gguf::TensorType::MXFP4);
-
-Result<Extent, LayoutError> matrix_extent(const gguf::TensorIndex& index, uint32_t layer, const char* kind,
-                                          uint64_t k_dim, uint64_t rows, uint32_t expert) {
-  using R = Result<Extent, LayoutError>;
-  const std::string name = "blk." + std::to_string(layer) + ".ffn_" + kind + "_exps.weight";
-  auto it = index.find(name);
-  if (it == index.end()) return R::err({"missing tensor " + name});
-  const gguf::Located& t = it->second;
-  if (t.type != kMxfp4) return R::err({name + " is not MXFP4"});
-  if (t.dims != std::vector<uint64_t>{k_dim, rows, kExperts}) return R::err({name + " has an unexpected shape"});
-  if (t.bytes != kMatrixBytes * kExperts) return R::err({name + " has an unexpected size"});
-  return R::ok(Extent{t.shard, t.offset + uint64_t{expert} * kMatrixBytes, kMatrixBytes});
+/** Expert `id`'s released matrix `part` (w1 gate, w3 up, w2 down) of `rows` x `k` values. */
+Result<checkpoint::Mxfp4Matrix, LayoutError> released_matrix(const checkpoint::TensorIndex& index, ExpertId id, const char* part,
+                                                            uint64_t rows, uint64_t k) {
+  using R = Result<checkpoint::Mxfp4Matrix, LayoutError>;
+  const std::string base = "layers." + std::to_string(id.layer) + ".ffn.experts." + std::to_string(id.expert) + "." + part + ".";
+  const uint64_t codes_shape[2] = {rows, k / 2}, scales_shape[2] = {rows, k / kBlockValues};
+  auto codes = checkpoint::locate(index, base + "weight", safetensors::Dtype::I8, codes_shape);
+  if (!codes) return R::err({codes.error().what});
+  auto scales = checkpoint::locate(index, base + "scale", safetensors::Dtype::F8_E8M0, scales_shape);
+  if (!scales) return R::err({scales.error().what});
+  return R::ok(checkpoint::Mxfp4Matrix{codes.value(), scales.value()});
 }
 
 template <class T>
@@ -45,16 +43,27 @@ uint64_t record_offset(ExpertId id) {
 
 uint64_t half_offset(ExpertId id, uint32_t half) { return record_offset(id) + uint64_t{half} * kHalfStride; }
 
-Result<ExpertSource, LayoutError> expert_source(const gguf::TensorIndex& index, ExpertId id) {
+Result<ExpertSource, LayoutError> expert_source(const checkpoint::TensorIndex& index, ExpertId id) {
   using R = Result<ExpertSource, LayoutError>;
   if (id.layer >= kLayers || id.expert >= kExperts) return R::err({"expert id out of range"});
-  auto gate = matrix_extent(index, id.layer, "gate", kHidden, kIntermediate, id.expert);
+  auto gate = released_matrix(index, id, "w1", kIntermediate, kHidden);
   if (!gate) return R::err(gate.error());
-  auto up = matrix_extent(index, id.layer, "up", kHidden, kIntermediate, id.expert);
+  auto up = released_matrix(index, id, "w3", kIntermediate, kHidden);
   if (!up) return R::err(up.error());
-  auto down = matrix_extent(index, id.layer, "down", kIntermediate, kHidden, id.expert);
+  auto down = released_matrix(index, id, "w2", kHidden, kIntermediate);
   if (!down) return R::err(down.error());
   return R::ok(ExpertSource{gate.value(), up.value(), down.value()});
+}
+
+Result<std::vector<std::byte>, LayoutError> released_record(const ReleasedExpert& e) {
+  using R = Result<std::vector<std::byte>, LayoutError>;
+  auto gate = checkpoint::mxfp4_blocks(e.gate_codes, e.gate_scales, kIntermediate, kHidden);
+  if (!gate) return R::err({"gate: " + gate.error().what});
+  auto up = checkpoint::mxfp4_blocks(e.up_codes, e.up_scales, kIntermediate, kHidden);
+  if (!up) return R::err({"up: " + up.error().what});
+  auto down = checkpoint::mxfp4_blocks(e.down_codes, e.down_scales, kHidden, kIntermediate);
+  if (!down) return R::err({"down: " + down.error().what});
+  return build_record(gate.value(), up.value(), down.value());
 }
 
 Result<std::vector<std::byte>, LayoutError> build_record(std::span<const std::byte> gate,

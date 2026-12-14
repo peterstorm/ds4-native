@@ -5,7 +5,8 @@
 // the matching K slice of down (5120 x 36 blocks) — each in the MMA
 // fragment-order tile layout of core/mx_tiles.hpp, so a Half copies into its
 // Slot unchanged and the kernels read it directly. Bytes per 32 weights stay
-// 17, as in the source GGUF's MXFP4 blocks.
+// 17, as in GGML MXFP4 blocks (core/checkpoint repacks the released codes and
+// scales into them, untouched).
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "core/gguf.hpp"
+#include "core/checkpoint.hpp"
 #include "core/result.hpp"
 
 namespace ds4n::store {
@@ -55,24 +56,28 @@ struct ExpertId {
 uint64_t record_offset(ExpertId id);
 uint64_t half_offset(ExpertId id, uint32_t half);
 
-/** A contiguous byte range in one source shard. */
-struct Extent {
-  uint32_t shard;
-  uint64_t offset;
-  uint64_t bytes;
-};
-
-/** Where one Expert's three source matrices live in the GGUF (each one contiguous). */
+/**
+ * Where one Expert's three released matrices lie in the Checkpoint: gate (w1) and up (w3), 2304 x
+ * 5120 values, and down (w2), 5120 x 2304; each as its codes and its scales.
+ */
 struct ExpertSource {
-  Extent gate, up, down;
+  checkpoint::Mxfp4Matrix gate, up, down;
 };
 
 struct LayoutError {
   std::string what;
 };
 
-/** Locate an Expert's matrices, checking tensor names, types and shapes. */
-Result<ExpertSource, LayoutError> expert_source(const gguf::TensorIndex& index, ExpertId id);
+/** Locate an Expert's matrices, checking tensor names, dtypes and shapes. */
+Result<ExpertSource, LayoutError> expert_source(const checkpoint::TensorIndex& index, ExpertId id);
+
+/** An Expert's released codes and scales, as read from its ExpertSource. */
+struct ReleasedExpert {
+  std::span<const std::byte> gate_codes, gate_scales, up_codes, up_scales, down_codes, down_scales;
+};
+
+/** The store record of a released Expert: each matrix repacked as GGML MXFP4 blocks, then build_record. */
+Result<std::vector<std::byte>, LayoutError> released_record(const ReleasedExpert& e);
 
 /**
  * Build one store record from an Expert's three source matrices (GGML MXFP4
@@ -89,7 +94,7 @@ struct StoreHeader {
   uint32_t layout_version;  // kLayoutVersion
   uint32_t layers, experts, halves;
   uint64_t half_stride, record_stride, header_bytes;
-  std::string source_revision;  // general.source.revision of the source GGUF
+  std::string source_revision;  // REPO@REVISION of the Checkpoint the store was built from (older stores: the GGUF's revision)
 };
 constexpr uint32_t kLayoutVersion = 2;  // 2: parts in MMA fragment-order tiles
 

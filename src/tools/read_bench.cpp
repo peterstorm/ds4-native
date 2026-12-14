@@ -1,10 +1,11 @@
 // ds4n-readbench: cost of an Expert Miss read from disk, the way the engine
 // will issue it. `store` mode reads one Expert as its two Halves (two aligned
-// 9.4 MB reads issued together); `gguf` mode reads the three source matrices
-// (aligned covers of 6.27 MB extents), as an engine reading the GGUF would.
+// 9.4 MB reads issued together); `checkpoint` mode reads the three released
+// matrices, each as its codes and its scales (aligned covers of six extents),
+// as an engine reading the Checkpoint directly would.
 //
 //   ds4n-readbench store STORE --layers A-B [--inflight N] [--misses N]
-//   ds4n-readbench gguf --layers A-B [--inflight N] [--misses N] GGUF...
+//   ds4n-readbench checkpoint DIR --layers A-B [--inflight N] [--misses N]
 //
 // `--inflight` is how many Misses are outstanding at once (1 = a lone decode
 // Miss; larger = a prefill Cohort's union read).
@@ -12,12 +13,14 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "core/stats.hpp"
 #include "core/store_layout.hpp"
+#include "io/checkpoint.hpp"
 #include "io/file.hpp"
 #include "io/uring_reader.hpp"
 
@@ -46,7 +49,7 @@ Piece cover(int fd, uint64_t offset, uint64_t bytes) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 2) die("usage: ds4n-readbench store STORE|gguf GGUF... --layers A-B [--inflight N] [--misses N]");
+  if (argc < 2) die("usage: ds4n-readbench store STORE|checkpoint DIR --layers A-B [--inflight N] [--misses N]");
   const std::string mode = argv[1];
   std::vector<std::string> files;
   uint32_t first = 0, last = 0;
@@ -62,25 +65,23 @@ int main(int argc, char** argv) {
     else if (s == "--misses" && i + 1 < argc) misses = static_cast<unsigned>(std::stoul(argv[++i]));
     else files.push_back(s);
   }
-  if (files.empty() || (mode != "store" && mode != "gguf") || inflight == 0) die("bad arguments");
+  if (files.empty() || (mode != "store" && mode != "checkpoint") || inflight == 0) die("bad arguments");
 
+  if (files.size() != 1) die("one store, or one Checkpoint directory");
+  // The Checkpoint's index places the extents; its shards are read here by direct I/O, as the store is.
+  std::optional<io::Checkpoint> ckpt;
+  std::vector<std::string> paths{files[0]};
+  if (mode == "checkpoint") {
+    auto c = io::open_checkpoint(files[0]);
+    if (!c) die(c.error().what);
+    ckpt = std::move(c).value();
+    paths = ckpt->shards;
+  }
   std::vector<io::Fd> fds;
-  for (const auto& f : files) {
-    auto fd = io::open_file(f, io::Access::ReadDirect);
+  for (const auto& p : paths) {
+    auto fd = io::open_file(p, io::Access::ReadDirect);
     if (!fd) die(fd.error().what);
     fds.push_back(std::move(fd).value());
-  }
-  gguf::TensorIndex index;
-  if (mode == "gguf") {
-    std::vector<gguf::Header> headers;
-    for (const auto& f : files) {
-      auto h = io::read_gguf_header(f);
-      if (!h) die(h.error().what);
-      headers.push_back(std::move(h).value());
-    }
-    auto idx = gguf::index_tensors(headers);
-    if (!idx) die(idx.error().what);
-    index = std::move(idx).value();
   }
 
   // The pieces one Miss reads.
@@ -90,19 +91,20 @@ int main(int argc, char** argv) {
       for (uint32_t h = 0; h < store::kHalves; h++)
         p.push_back({fds[0].get(), store::half_offset(id, h), (store::kHalfPayloadBytes + 4095) / 4096 * 4096});
     } else {
-      const auto src = store::expert_source(index, id);
+      const auto src = store::expert_source(ckpt->index, id);
       if (!src) die(src.error().what);
-      for (const auto& e : {src.value().gate, src.value().up, src.value().down})
+      const auto& m = src.value();
+      for (const auto& e : {m.gate.codes, m.gate.scales, m.up.codes, m.up.scales, m.down.codes, m.down.scales})
         p.push_back(cover(fds[e.shard].get(), e.offset, e.bytes));
     }
     return p;
   };
-  const unsigned pieces_per_miss = mode == "store" ? store::kHalves : 3;
+  const unsigned pieces_per_miss = mode == "store" ? store::kHalves : 6;
 
   auto reader = io::UringReader::create(inflight * pieces_per_miss);
   if (!reader) die(reader.error().what);
   std::vector<io::AlignedBuffer> buffers;
-  // Large enough for a Half or for the aligned cover of one source matrix.
+  // Large enough for a Half or for the aligned cover of one released matrix's codes or scales.
   const uint64_t buffer_bytes = std::max<uint64_t>(store::kHalfPayloadBytes, store::kMatrixBytes + 8192);
   for (unsigned i = 0; i < inflight * pieces_per_miss; i++) buffers.emplace_back(buffer_bytes);
 

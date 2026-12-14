@@ -123,8 +123,16 @@ auto read_header(const std::string& path, Parse parse)
 
 }  // namespace
 
-Result<gguf::Header, IoError> read_gguf_header(const std::string& path) {
-  return read_header<gguf::NeedMoreBytes, gguf::Malformed>(path, gguf::parse_header);
+Result<std::vector<std::byte>, IoError> read_file(const std::string& path, uint64_t limit) {
+  using R = Result<std::vector<std::byte>, IoError>;
+  auto fd = open_file(path, Access::ReadBuffered);
+  if (!fd) return R::err(fd.error());
+  auto size = file_size(fd.value());
+  if (!size) return R::err(size.error());
+  if (size.value() > limit) return R::err({path + ": " + std::to_string(size.value()) + " bytes, more than " + std::to_string(limit)});
+  std::vector<std::byte> out(size.value());
+  if (auto r = pread_exact(fd.value(), out, 0); !r) return R::err(r.error());
+  return R::ok(std::move(out));
 }
 
 Result<safetensors::Header, IoError> read_safetensors_header(const std::string& path) {

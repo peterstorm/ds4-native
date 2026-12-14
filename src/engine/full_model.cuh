@@ -16,8 +16,10 @@
 namespace ds4n::engine {
 
 struct FullModelConfig {
-  std::string backbone, gguf;
-  std::string engram;               // an Engram copy of the GGUF's tables, on a drive of its own (empty: rows from the GGUF)
+  std::string backbone;
+  std::string checkpoint;           // the Checkpoint directory: config.json, the index, and the Engram tables' shards
+  std::string engram_layout;        // the Engram layout file derived from the Checkpoint (tools/engram-layout)
+  std::string engram;               // an Engram copy of the Checkpoint's tables, on a drive of its own (empty: rows from the Checkpoint)
   std::vector<std::string> stores;  // the Expert store's replicas, one per drive (ResidencyConfig::store_paths)
   uint32_t replica_depth = ResidencyConfig::kReplicaDepth;  // ResidencyConfig::replica_depth
   std::string dspark;              // the checkpoint shards holding mtp.* (empty: no drafting)
@@ -39,7 +41,7 @@ struct FullModel {
   engram::Layout layout;
   EngramRows rows;
   bool dspark = false;
-  int32_t eos = -1;  // the GGUF's end-of-sequence token
+  int32_t eos = -1;  // the Checkpoint's end-of-sequence token (config.json eos_token_id)
 
   /** Token `token`'s embedding row (throws for an id outside the vocabulary). */
   std::vector<float> embedding(int32_t token) const;

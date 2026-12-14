@@ -1,7 +1,7 @@
 // ds4n-model-run: the whole model on both GPUs -- 40 layers, head, Experts through the
 // Expert cache, real Engram rows -- over prompts given as token ids, against antirez/ds4.
 //
-//   ds4n-model-run --backbone SAFETENSORS --store STORE[,STORE...] --gguf MERGED_GGUF --tokens DIR --names a,b
+//   ds4n-model-run --backbone SAFETENSORS --store STORE[,STORE...] --checkpoint-dir DIR --engram-layout FILE --tokens DIR --names a,b
 //                  --out DIR [--oracle DIR] [--force 1] [--steps N] [--slots N] [--ram-records R] [--prior PROFILE]
 //                  [--prior-weight W] [--ram-policy recent|popular|victim] [--ccr LAMBDA] [--sweep N [--grouped 0|1] | --prefill R]
 //                  [--access-log FILE] [--vram-policy lru|picks] [--hints 0|1] [--dspark DIR [--verify-rows N]]
@@ -10,7 +10,10 @@
 // Several --store paths (comma separated, or --store repeated) are Store replicas, one per drive
 // (core/store_replicas): the Misses read through them, each at most --replica-depth reads deep
 // (default 16), and each prompt reports how its reads split.
-// --engram PATH reads the Engram rows from an Engram copy (ds4n-engram-copy) instead of the GGUF.
+// --checkpoint-dir DIR is the Checkpoint (config.json, the index, at least the Engram tables' shards):
+// the Engram rows and the end-of-sequence token come from it; --engram-layout FILE is the Engram
+// layout file derived from it (tools/engram-layout).
+// --engram PATH reads the Engram rows from an Engram copy (ds4n-engram-copy) instead of the Checkpoint.
 // For each name, DIR/<name>.tokens is antirez's --dump-tokens output (ids on the first line). The
 // prompt runs from position 0 as a prompt sweep (engine::Decoder::prefill: chunks of up to N Rounds
 // of 8 rows, each chunk layer by layer; --sweep, default 8192: a 64K-token chunk)
@@ -72,6 +75,7 @@
 #include "engine/engram_source.hpp"
 #include "engine/expert_residency.cuh"
 #include "engine/host_layer.hpp"
+#include "io/checkpoint.hpp"
 #include "io/file.hpp"
 
 using namespace ds4n;
@@ -155,7 +159,7 @@ double median(std::vector<double> v) {
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   setenv("CUDA_MODULE_LOADING", "EAGER", 1);  // before any CUDA call: see engine/decoder.cuh
-  std::string backbone_path, gguf_path, engram_copy, tokens_dir, names_arg, out_dir, oracle_dir, prior_path, access_log, dspark_dir;
+  std::string backbone_path, checkpoint_dir, layout_path, engram_copy, tokens_dir, names_arg, out_dir, oracle_dir, prior_path, access_log, dspark_dir;
   std::vector<std::string> store_paths;  // Store replicas (core/store_replicas), one per drive
   bool force = false, grouped = true;
   int max_steps = 64, prefill_rows = model::kMaxRows, verify_rows = 0;
@@ -172,7 +176,8 @@ int main(int argc, char** argv) {
     if (i + 1 >= argc) die("missing value for " + s);
     if (s == "--backbone") backbone_path = argv[++i];
     else if (s == "--store") store_paths = replicas::paths_named(argv[++i], std::move(store_paths));
-    else if (s == "--gguf") gguf_path = argv[++i];
+    else if (s == "--checkpoint-dir") checkpoint_dir = argv[++i];
+    else if (s == "--engram-layout") layout_path = argv[++i];
     else if (s == "--engram") engram_copy = argv[++i];
     else if (s == "--tokens") tokens_dir = argv[++i];
     else if (s == "--names") names_arg = argv[++i];
@@ -208,10 +213,10 @@ int main(int argc, char** argv) {
     else die("unknown argument " + s);
   }
   if (!dspark_dir.empty() && force) die("--dspark drafts greedy continuations: it cannot be teacher forced");
-  if (backbone_path.empty() || store_paths.empty() || gguf_path.empty() || tokens_dir.empty() || names_arg.empty() ||
+  if (backbone_path.empty() || store_paths.empty() || checkpoint_dir.empty() || layout_path.empty() || tokens_dir.empty() || names_arg.empty() ||
       out_dir.empty() || prefill_rows < 1 || prefill_rows > model::kMaxRows || verify_rows < 0 ||
       verify_rows > model::kVerifyRows || sweep_rounds < 0)
-    die("usage: ds4n-model-run --backbone B --store S[,S...] --gguf G --tokens DIR --names a,b --out DIR [--oracle DIR]");
+    die("usage: ds4n-model-run --backbone B --store S[,S...] --checkpoint-dir DIR --engram-layout FILE --tokens DIR --names a,b --out DIR [--oracle DIR]");
   std::vector<std::string> names;
   for (size_t at = 0; at <= names_arg.size();) {
     const size_t comma = std::min(names_arg.find(',', at), names_arg.size());
@@ -220,7 +225,7 @@ int main(int argc, char** argv) {
   }
 
   // The model: the Expert cache first (the decoder resolves against it), then every layer and the
-  // head on both GPUs, Engram from the GGUF (or its copy, --engram).
+  // head on both GPUs, Engram from the Checkpoint (or its copy, --engram).
   std::vector<uint32_t> prior;
   if (!prior_path.empty()) {
     std::ifstream f(prior_path, std::ios::binary);
@@ -282,14 +287,14 @@ int main(int argc, char** argv) {
     std::printf("DSpark: %d stages and %d Experts loaded in %.1f s\n", model::kDraftStages,
                 model::kDraftStages * model::kDraftExperts, std::chrono::duration<double>(Clock::now() - t_draft).count());
   }
-  auto layout = engine::load_engram_layout(gguf_path);
+  auto layout = engine::load_engram_layout_for(layout_path, store_paths.front());
   if (!layout) die(layout.error().what);
-  auto rows = engram_copy.empty() ? engine::EngramRows::open({gguf_path}) : engine::EngramRows::open_copy({gguf_path}, engram_copy);
+  auto rows = engram_copy.empty() ? engine::EngramRows::open(checkpoint_dir) : engine::EngramRows::open_copy(checkpoint_dir, engram_copy);
   if (!rows) die(rows.error().what);
   if (!engram_copy.empty()) std::printf("Engram rows from the copy %s\n", engram_copy.c_str());
-  auto header = io::read_gguf_header(gguf_path);
-  if (!header) die(header.error().what);
-  const uint64_t* eos = gguf::find_uint(header.value(), "tokenizer.ggml.eos_token_id");
+  auto config = io::read_checkpoint_config(checkpoint_dir);
+  if (!config) die(config.error().what);
+  const int32_t eos = config.value().eos_token_id;
 
   for (const auto& name : names) {
     const auto ids_json = read_json(tokens_dir + "/" + name + ".tokens", true);
@@ -432,7 +437,7 @@ int main(int argc, char** argv) {
       }
       return fed;
     };
-    auto is_eos = [&](int32_t t) { return !force && eos && static_cast<uint64_t>(t) == *eos; };
+    auto is_eos = [&](int32_t t) { return !force && t == eos; };
     const auto t_continuation = Clock::now();
     int recorded = 0;
     if (!dspark) {
