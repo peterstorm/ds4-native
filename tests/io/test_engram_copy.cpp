@@ -17,7 +17,7 @@
 #include "core/store_layout.hpp"
 #include "engine/engram_source.hpp"
 #include "../engram_layout_fixture.hpp"
-#include "glm53_fixtures.hpp"  // TempDir, write_shard, write_at: format-free
+#include "fixtures.hpp"
 
 using namespace ds4n;
 using namespace ds4n::test;

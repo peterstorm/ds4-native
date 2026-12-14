@@ -1,8 +1,7 @@
 #pragma once
-// Shared fixtures of the GLM-5.3 I/O tests: a temp directory, and safetensors
-// files written from named entries.
-#include <doctest/doctest.h>
-
+// Shared fixtures of the I/O tests: a temp directory, safetensors files written from named
+// entries, and bytes overwritten in place.
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -18,7 +17,7 @@ struct TempDir {
   std::filesystem::path path;
   TempDir() {
     std::random_device rd;
-    path = std::filesystem::temp_directory_path() / ("ds4n-glm53-" + std::to_string(rd()) + std::to_string(rd()));
+    path = std::filesystem::temp_directory_path() / ("ds4n-io-" +std::to_string(rd()) + std::to_string(rd()));
     std::filesystem::create_directories(path);
   }
   ~TempDir() { std::filesystem::remove_all(path); }

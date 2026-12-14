@@ -387,7 +387,8 @@ prompts and a few per cent on decode:
 - **DS4.1** (`ds4n-model-run`, DSpark, 8,400 Slots): decode +15 % on a cold prompt (90.2 → 105.8
   tok/s), +6.5 % on another, ±0 once the Experts are cached. Reads split ~52 / 48: a decode step's
   Misses are few, so the depth bound has little to reorder.
-- **GLM-5.3** (`ds4n-glm53-decode`, the served shape at 202,752): a cold 700-token prompt 1.44×
+- **GLM-5.3** (`ds4n-glm53-decode`, the served shape at 202,752; retired 2026-12-08, its code last
+  at `0162e12`): a cold 700-token prompt 1.44×
   faster (36.3 → 25.3 s), decode +22 % (7.34 → 8.95 tok/s); a 39,200-token prompt 1.13× (its miss
   wait 30.8 → 9.4 s: compute is its floor now) and decode after it +21 %.
 
